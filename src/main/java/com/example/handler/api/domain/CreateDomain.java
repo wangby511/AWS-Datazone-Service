@@ -2,6 +2,7 @@ package com.example.handler.api.domain;
 
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
+import com.example.model.StatusEnums.DomainStatus;
 import com.example.dto.CreateDomainRequest;
 import com.example.constant.Constants;
 import com.example.utils.IdUtils;
@@ -46,6 +47,7 @@ public class CreateDomain implements RouteHandler {
                 .name(reqBody.getName())
                 .description(reqBody.getDescription())
                 .domainExecutionRole(reqBody.getDomainExecutionRole())
+                .status(DomainStatus.CREATING)
                 .build();
             
             domainTable.putItem(domain);

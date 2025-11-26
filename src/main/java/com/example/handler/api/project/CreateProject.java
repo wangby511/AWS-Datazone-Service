@@ -2,6 +2,7 @@ package com.example.handler.api.project;
 
 import com.example.handler.api.RouteHandler;
 import com.example.model.Project;
+import com.example.model.StatusEnums.ProjectStatus;
 import com.example.dto.CreateProjectRequest;
 import com.example.utils.IdUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -43,6 +44,7 @@ public class CreateProject implements RouteHandler {
                 .domainIdentifier(domainIdentifier)
                 .name(reqBody.getName())
                 .description(reqBody.getDescription())
+                .status(ProjectStatus.ACTIVE)
                 .build();
             
             projectTable.putItem(project);

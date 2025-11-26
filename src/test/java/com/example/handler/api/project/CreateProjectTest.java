@@ -3,6 +3,7 @@ package com.example.handler.api.project;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.model.Project;
+import com.example.model.StatusEnums.ProjectStatus; // ⭐ 导入已更新
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,7 @@ class CreateProjectTest {
         Project savedProject = captor.getValue();
         assertEquals(VALID_DOMAIN_ID, savedProject.getDomainIdentifier());
         assertEquals("Test Project", savedProject.getName());
+        assertEquals(ProjectStatus.ACTIVE, savedProject.getStatus()); // ⭐ 检查状态
         assertNotNull(savedProject.getId());
     }
 
@@ -64,6 +66,7 @@ class CreateProjectTest {
 
         assertEquals(400, response.getStatusCode());
         assertEquals("Missing domainIdentifier.", response.getBody());
+        verify(mockTable, never()).putItem(any());
     }
 
     @Test
@@ -77,5 +80,6 @@ class CreateProjectTest {
 
         assertEquals(400, response.getStatusCode());
         assertEquals("Missing project name.", response.getBody());
+        verify(mockTable, never()).putItem(any());
     }
 }

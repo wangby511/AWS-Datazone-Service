@@ -2,6 +2,7 @@ package com.example.model;
 
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbBean;
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbPartitionKey;
+import com.example.model.StatusEnums.DomainStatus;
 import lombok.Data;
 import lombok.Builder;
 import lombok.NoArgsConstructor;
@@ -21,5 +22,7 @@ public class Domain {
 
     private String description;
 
-    private String domainExecutionRole;
+    private String domainExecutionRole; // IAM 执行角色 ARN
+
+    private DomainStatus status; // 生命周期状态 (e.g., CREATING, AVAILABLE)
 }
