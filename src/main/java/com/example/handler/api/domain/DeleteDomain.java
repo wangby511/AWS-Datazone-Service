@@ -24,7 +24,13 @@ public class DeleteDomain implements RouteHandler {
     public APIGatewayProxyResponseEvent handle(APIGatewayProxyRequestEvent request) {
         try {
             Map<String, String> pathParams = request.getPathParameters();
-            String identifier = (pathParams != null) ? pathParams.get("identifier") : null;
+            String identifier = null;
+            if (pathParams != null) {
+                identifier = pathParams.get("domainIdentifier");
+                if (identifier == null) {
+                    identifier = pathParams.get("identifier");
+                }
+            }
             
             if (identifier == null) {
                 return new APIGatewayProxyResponseEvent()

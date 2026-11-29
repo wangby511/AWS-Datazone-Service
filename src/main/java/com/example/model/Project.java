@@ -17,10 +17,8 @@ import lombok.AllArgsConstructor;
 @AllArgsConstructor
 public class Project {
 
-    @DynamoDbPartitionKey
     private String id;
 
-    @DynamoDbSecondaryPartitionKey(indexNames = Constants.GSI_BY_DOMAIN)
     private String domainIdentifier;
 
     private String name;
@@ -28,4 +26,14 @@ public class Project {
     private String description;
     
     private ProjectStatus status;
+
+    @DynamoDbPartitionKey
+    public String getId() {
+        return id;
+    }
+
+    @DynamoDbSecondaryPartitionKey(indexNames = Constants.GSI_BY_DOMAIN)
+    public String getDomainIdentifier() {
+        return domainIdentifier;
+    }
 }

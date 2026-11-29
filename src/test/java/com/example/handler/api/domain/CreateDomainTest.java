@@ -62,7 +62,7 @@ class CreateDomainTest {
 
         assertEquals(400, response.getStatusCode());
         assertEquals("Missing domain name.", response.getBody());
-        verify(mockTable, never()).putItem(any());
+        verify(mockTable, never()).putItem(any(Domain.class));
     }
     
     @Test
@@ -74,7 +74,7 @@ class CreateDomainTest {
 
         assertEquals(400, response.getStatusCode());
         assertEquals("Missing domainExecutionRole.", response.getBody());
-        verify(mockTable, never()).putItem(any());
+        verify(mockTable, never()).putItem(any(Domain.class));
     }
     
     @Test
@@ -86,6 +86,6 @@ class CreateDomainTest {
 
         assertEquals(400, response.getStatusCode());
         assertEquals("Invalid domainExecutionRole format.", response.getBody());
-        verify(mockTable, never()).putItem(any());
+        verify(mockTable, never()).putItem(any(Domain.class));
     }
 }

@@ -21,13 +21,15 @@ public class PaginationUtils {
     public static Map<String, AttributeValue> decodeToken(String token) {
         if (token == null || token.isEmpty()) return null;
         try {
-            String decoded = new String(Base64.getUrlDecoder().decode(token));
+            String decoded = new String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8);
             Map<String, AttributeValue> map = new HashMap<>();
             for (String part : decoded.split("\\|")) {
                 String[] kv = part.split(":", 2);
-                if (kv.length == 2) map.put(kv[0], AttributeValue.builder().s(kv[1]).build());
+                if (kv.length == 2 && !kv[0].isEmpty()) {
+                    map.put(kv[0], AttributeValue.builder().s(kv[1]).build());
+                }
             }
-            return map;
+            return map.isEmpty() ? null : map;
         } catch (Exception e) { return null; }
     }
 }

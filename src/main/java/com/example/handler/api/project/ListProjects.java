@@ -18,6 +18,10 @@ import java.util.List;
 
 public class ListProjects implements RouteHandler {
     
+    private static final int DEFAULT_MAX_RESULTS = 10;
+    private static final int MIN_MAX_RESULTS = 1;
+    private static final int MAX_MAX_RESULTS = 50;
+
     private final DynamoDbTable<Project> projectTable; 
     private final ObjectMapper mapper;
 
@@ -40,11 +44,20 @@ public class ListProjects implements RouteHandler {
             }
 
             String nextToken = (queryParams != null) ? queryParams.get("nextToken") : null;
-            int maxNumber = 10;
+            int maxNumber = DEFAULT_MAX_RESULTS;
             if (queryParams != null && queryParams.containsKey("maxResults")) {
                 try { 
                     maxNumber = Integer.parseInt(queryParams.get("maxResults")); 
-                } catch (NumberFormatException ignored) {}
+                } catch (NumberFormatException e) {
+                    return new APIGatewayProxyResponseEvent()
+                            .withStatusCode(400)
+                            .withBody("Invalid maxResults parameter.");
+                }
+                if (maxNumber < MIN_MAX_RESULTS || maxNumber > MAX_MAX_RESULTS) {
+                    return new APIGatewayProxyResponseEvent()
+                            .withStatusCode(400)
+                            .withBody("maxResults must be between 1 and 50.");
+                }
             }
 
             QueryEnhancedRequest.Builder queryBuilder = QueryEnhancedRequest.builder()
@@ -53,14 +66,17 @@ public class ListProjects implements RouteHandler {
                 ))
                 .limit(maxNumber);
 
-            if (nextToken != null) {
+            if (nextToken != null && !nextToken.isEmpty()) {
                 Map<String, AttributeValue> key = PaginationUtils.decodeToken(nextToken);
-                if (key != null && key.containsKey("TOKEN_VALUE")) {
-                    queryBuilder.exclusiveStartKey(Map.of(
-                        "domainIdentifier", AttributeValue.builder().s(domainIdentifier).build(),
-                        "id", key.get("TOKEN_VALUE")
-                    ));
+                if (key == null
+                        || !key.containsKey("id")
+                        || !key.containsKey("domainIdentifier")
+                        || !domainIdentifier.equals(key.get("domainIdentifier").s())) {
+                    return new APIGatewayProxyResponseEvent()
+                            .withStatusCode(400)
+                            .withBody("Invalid nextToken.");
                 }
+                queryBuilder.exclusiveStartKey(key);
             }
 
             var pageIterator = projectTable.index(Constants.GSI_BY_DOMAIN).query(queryBuilder.build()).iterator();

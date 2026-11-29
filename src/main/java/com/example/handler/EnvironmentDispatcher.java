@@ -38,19 +38,20 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         registerHandlers(domainTable, projTable, objectMapper);
     }
     
-    private void registerHandlers(DynamoDbTable<Domain> domainTable, DynamoDbTable<Project> projTable, ObjectMapper objectMapper) {
-        var register = (String uri, String method, RouteHandler handler) -> 
-            handlers.computeIfAbsent(uri, k -> new HashMap<>()).put(method, handler);
+    private void register(String uri, String method, RouteHandler handler) {
+        handlers.computeIfAbsent(uri, k -> new HashMap<>()).put(method, handler);
+    }
 
-        register.accept("/domains", "POST", new CreateDomain(domainTable, objectMapper));
-        register.accept("/domains", "GET", new ListDomains(domainTable, objectMapper));
-        register.accept("/domains/{identifier}", "GET", new GetDomain(domainTable, objectMapper));
-        register.accept("/domains/{identifier}", "DELETE", new DeleteDomain(domainTable, objectMapper));
+    private void registerHandlers(DynamoDbTable<Domain> domainTable, DynamoDbTable<Project> projTable, ObjectMapper objectMapper) {
+        register("/domains", "POST", new CreateDomain(domainTable, objectMapper));
+        register("/domains", "GET", new ListDomains(domainTable, objectMapper));
+        register("/domains/{domainIdentifier}", "GET", new GetDomain(domainTable, objectMapper));
+        register("/domains/{domainIdentifier}", "DELETE", new DeleteDomain(domainTable, objectMapper));
         
-        register.accept("/domains/{domainIdentifier}/projects", "POST", new CreateProject(projTable, objectMapper));
-        register.accept("/domains/{domainIdentifier}/projects", "GET", new ListProjects(projTable, objectMapper));
-        register.accept("/domains/{domainIdentifier}/projects/{identifier}", "GET", new GetProject(projTable, objectMapper));
-        register.accept("/domains/{domainIdentifier}/projects/{identifier}", "DELETE", new DeleteProject(projTable, objectMapper));
+        register("/domains/{domainIdentifier}/projects", "POST", new CreateProject(projTable, objectMapper));
+        register("/domains/{domainIdentifier}/projects", "GET", new ListProjects(projTable, objectMapper));
+        register("/domains/{domainIdentifier}/projects/{identifier}", "GET", new GetProject(projTable, objectMapper));
+        register("/domains/{domainIdentifier}/projects/{identifier}", "DELETE", new DeleteProject(projTable, objectMapper));
     }
 
     @Override

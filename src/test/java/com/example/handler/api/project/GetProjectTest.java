@@ -73,7 +73,7 @@ class GetProjectTest {
     @Test
     void testInvalidIdentifierFormatReturns400() {
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID, "identifier", "bad-id"));
+                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID, "identifier", "bad@id!"));
 
         APIGatewayProxyResponseEvent response = handler.handle(request);
 

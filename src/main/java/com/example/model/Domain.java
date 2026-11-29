@@ -15,7 +15,6 @@ import lombok.AllArgsConstructor;
 @AllArgsConstructor
 public class Domain {
 
-    @DynamoDbPartitionKey
     private String identifier;
 
     private String name;
@@ -25,4 +24,9 @@ public class Domain {
     private String domainExecutionRole; // IAM 执行角色 ARN
 
     private DomainStatus status; // 生命周期状态 (e.g., CREATING, AVAILABLE)
+
+    @DynamoDbPartitionKey
+    public String getIdentifier() {
+        return identifier;
+    }
 }

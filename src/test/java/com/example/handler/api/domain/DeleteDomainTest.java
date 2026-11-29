@@ -36,7 +36,7 @@ class DeleteDomainTest {
     @Test
     void testSuccessfulDeletion() {
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("identifier", VALID_DOMAIN_ID));
+                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID));
 
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
@@ -47,7 +47,7 @@ class DeleteDomainTest {
     @Test
     void testInvalidIdentifierReturns400() {
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("identifier", "bad-id"));
+                .withPathParameters(Map.of("domainIdentifier", "bad-id"));
 
         APIGatewayProxyResponseEvent response = handler.handle(request);
 

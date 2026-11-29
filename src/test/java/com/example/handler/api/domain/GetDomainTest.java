@@ -44,7 +44,7 @@ class GetDomainTest {
         when(mockTable.getItem(any(Key.class))).thenReturn(domain);
 
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("identifier", VALID_DOMAIN_ID));
+                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID));
 
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
@@ -66,7 +66,7 @@ class GetDomainTest {
     @Test
     void testInvalidIdentifierFormatReturns400() {
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("identifier", "invalid-format-id"));
+                .withPathParameters(Map.of("domainIdentifier", "invalid-format-id"));
 
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
@@ -79,7 +79,7 @@ class GetDomainTest {
         when(mockTable.getItem(any(Key.class))).thenReturn(null);
 
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("identifier", VALID_DOMAIN_ID));
+                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID));
 
         APIGatewayProxyResponseEvent response = handler.handle(request);
 

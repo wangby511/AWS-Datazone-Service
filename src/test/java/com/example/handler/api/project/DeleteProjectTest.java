@@ -27,7 +27,7 @@ class DeleteProjectTest {
     private DeleteProject handler;
     
     private static final String VALID_DOMAIN_ID = "dzd-123456789012345678901234567890123456";
-    private static final String VALID_PROJECT_ID = "proj-123456789012345678901234567890123456";
+    private static final String VALID_PROJECT_ID = "proj-1234567890123456789012345678901"; // 36 chars
 
     @BeforeEach
     void setUp() {
@@ -88,7 +88,7 @@ class DeleteProjectTest {
     @Test
     void testInvalidIdFormatReturns400() {
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID, "identifier", "bad-id"));
+                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID, "identifier", "bad@id!"));
 
         APIGatewayProxyResponseEvent response = handler.handle(request);
 

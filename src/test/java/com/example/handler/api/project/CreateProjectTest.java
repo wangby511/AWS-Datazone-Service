@@ -66,7 +66,7 @@ class CreateProjectTest {
 
         assertEquals(400, response.getStatusCode());
         assertEquals("Missing domainIdentifier.", response.getBody());
-        verify(mockTable, never()).putItem(any());
+        verify(mockTable, never()).putItem(any(Project.class));
     }
 
     @Test
@@ -80,6 +80,6 @@ class CreateProjectTest {
 
         assertEquals(400, response.getStatusCode());
         assertEquals("Missing project name.", response.getBody());
-        verify(mockTable, never()).putItem(any());
+        verify(mockTable, never()).putItem(any(Project.class));
     }
 }
