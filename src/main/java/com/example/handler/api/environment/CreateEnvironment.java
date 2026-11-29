@@ -1,0 +1,210 @@
+package com.example.handler.api.environment;
+
+import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
+import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.example.constant.Constants;
+import com.example.dto.CreateEnvironmentRequest;
+import com.example.dto.EnvironmentParameter;
+import com.example.handler.api.RouteHandler;
+import com.example.model.CustomParameter;
+import com.example.model.Domain;
+import com.example.model.Environment;
+import com.example.model.EnvironmentProfile;
+import com.example.model.Project;
+import com.example.model.StatusEnums.DomainStatus;
+import com.example.model.StatusEnums.EnvironmentStatus;
+import com.example.model.StatusEnums.ProjectStatus;
+import com.example.utils.IdUtils;
+import com.example.utils.ResponseUtils;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.Expression;
+import software.amazon.awssdk.enhanced.dynamodb.Key;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+public class CreateEnvironment implements RouteHandler {
+
+    private final DynamoDbTable<Environment> environmentTable;
+    private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<Project> projectTable;
+    private final DynamoDbTable<EnvironmentProfile> envProfileTable;
+    private final ObjectMapper mapper;
+
+    public CreateEnvironment(
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            ObjectMapper mapper) {
+        this.environmentTable = environmentTable;
+        this.domainTable = domainTable;
+        this.projectTable = projectTable;
+        this.envProfileTable = envProfileTable;
+        this.mapper = mapper;
+    }
+
+    @Override
+    public APIGatewayProxyResponseEvent handle(APIGatewayProxyRequestEvent request) {
+        try {
+            Map<String, String> pathParams = request.getPathParameters();
+            String domainIdentifier = (pathParams != null) ? pathParams.get("domainIdentifier") : null;
+            if (domainIdentifier == null || domainIdentifier.isBlank()) {
+                return ResponseUtils.validationError("Missing domainIdentifier.", mapper);
+            }
+            if (!domainIdentifier.matches(Constants.DOMAIN_ID_RULE_REFERENCE)) {
+                return ResponseUtils.validationError("Invalid domainIdentifier format.", mapper);
+            }
+            if (request.getBody() == null || request.getBody().isBlank()) {
+                return ResponseUtils.validationError("Request body is required.", mapper);
+            }
+
+            CreateEnvironmentRequest reqBody;
+            try {
+                reqBody = mapper.readValue(request.getBody(), CreateEnvironmentRequest.class);
+            } catch (JsonProcessingException e) {
+                return ResponseUtils.validationError("Invalid JSON request body.", mapper);
+            }
+
+            if (reqBody.getName() == null || reqBody.getName().isBlank()) {
+                return ResponseUtils.validationError("Missing environment name.", mapper);
+            }
+            if (reqBody.getProjectIdentifier() == null || reqBody.getProjectIdentifier().isBlank()) {
+                return ResponseUtils.validationError("Missing projectIdentifier.", mapper);
+            }
+            if (!reqBody.getProjectIdentifier().matches(Constants.PROJECT_ID_REGEX)) {
+                return ResponseUtils.validationError("Invalid projectIdentifier format.", mapper);
+            }
+            if (reqBody.getEnvironmentProfileIdentifier() == null || reqBody.getEnvironmentProfileIdentifier().isBlank()) {
+                return ResponseUtils.validationError("Missing environmentProfileIdentifier.", mapper);
+            }
+            if (!reqBody.getEnvironmentProfileIdentifier().matches(Constants.ENVIRONMENT_PROFILE_ID_REGEX)) {
+                return ResponseUtils.validationError("Invalid environmentProfileIdentifier format.", mapper);
+            }
+            if (reqBody.getEnvironmentAccountIdentifier() != null && !reqBody.getEnvironmentAccountIdentifier().isBlank()
+                    && !reqBody.getEnvironmentAccountIdentifier().matches(Constants.AWS_ACCOUNT_ID_REGEX)) {
+                return ResponseUtils.validationError("Invalid environmentAccountIdentifier format.", mapper);
+            }
+            if (reqBody.getEnvironmentAccountRegion() != null && !reqBody.getEnvironmentAccountRegion().isBlank()
+                    && !reqBody.getEnvironmentAccountRegion().matches(Constants.AWS_REGION_REGEX)) {
+                return ResponseUtils.validationError("Invalid environmentAccountRegion format.", mapper);
+            }
+
+            // Cross-resource check 1: parent Domain must exist & be AVAILABLE
+            Domain domain = domainTable.getItem(Key.builder().partitionValue(domainIdentifier).build());
+            if (domain == null) {
+                return ResponseUtils.notFoundError("Domain not found.", mapper);
+            }
+            if (domain.getStatus() != DomainStatus.AVAILABLE) {
+                return ResponseUtils.conflictError(
+                        "Cannot create environment when domain status is " + domain.getStatus() + ".", mapper);
+            }
+
+            // Cross-resource check 2: parent Project must exist in this Domain & be ACTIVE
+            Project project = projectTable.getItem(Key.builder().partitionValue(reqBody.getProjectIdentifier()).build());
+            if (project == null || !domainIdentifier.equals(project.getDomainId())) {
+                return ResponseUtils.notFoundError("Project not found in this domain.", mapper);
+            }
+            if (project.getProjectStatus() != ProjectStatus.ACTIVE) {
+                return ResponseUtils.conflictError(
+                        "Cannot create environment when project status is " + project.getProjectStatus() + ".", mapper);
+            }
+
+            // Cross-resource check 3: EnvironmentProfile must exist in this Domain & belong to the Project
+            EnvironmentProfile profile = envProfileTable.getItem(
+                    Key.builder().partitionValue(reqBody.getEnvironmentProfileIdentifier()).build());
+            if (profile == null || !domainIdentifier.equals(profile.getDomainId())) {
+                return ResponseUtils.notFoundError("Environment profile not found in this domain.", mapper);
+            }
+            if (!reqBody.getProjectIdentifier().equals(profile.getProjectId())) {
+                return ResponseUtils.conflictError(
+                        "Environment profile does not belong to the specified project.", mapper);
+            }
+
+            // Uniqueness check: environment name unique within the same Project
+            if (environmentNameExistsInProject(reqBody.getProjectIdentifier(), reqBody.getName())) {
+                return ResponseUtils.conflictError(
+                        "An environment with name '" + reqBody.getName() + "' already exists in this project.", mapper);
+            }
+
+            String now = Instant.now().toString();
+            String awsAccountId = (reqBody.getEnvironmentAccountIdentifier() != null && !reqBody.getEnvironmentAccountIdentifier().isBlank())
+                    ? reqBody.getEnvironmentAccountIdentifier()
+                    : profile.getAwsAccountId();
+            String awsAccountRegion = (reqBody.getEnvironmentAccountRegion() != null && !reqBody.getEnvironmentAccountRegion().isBlank())
+                    ? reqBody.getEnvironmentAccountRegion()
+                    : profile.getAwsAccountRegion();
+            String blueprintId = (reqBody.getEnvironmentBlueprintIdentifier() != null && !reqBody.getEnvironmentBlueprintIdentifier().isBlank())
+                    ? reqBody.getEnvironmentBlueprintIdentifier()
+                    : profile.getEnvironmentBlueprintId();
+
+            List<CustomParameter> mappedParams = mapUserParameters(reqBody.getUserParameters(), profile.getUserParameters());
+
+            Environment environment = Environment.builder()
+                    .id(IdUtils.generateEnvironmentId())
+                    .domainId(domainIdentifier)
+                    .projectId(reqBody.getProjectIdentifier())
+                    .environmentProfileId(profile.getId())
+                    .environmentBlueprintId(blueprintId)
+                    .environmentConfigurationId(reqBody.getEnvironmentConfigurationId())
+                    .environmentConfigurationName(reqBody.getEnvironmentConfigurationName())
+                    .name(reqBody.getName())
+                    .description(reqBody.getDescription())
+                    .awsAccountId(awsAccountId)
+                    .awsAccountRegion(awsAccountRegion)
+                    .provider(Constants.DEFAULT_ENVIRONMENT_PROVIDER)
+                    .status(EnvironmentStatus.ACTIVE)
+                    .glossaryTerms(reqBody.getGlossaryTerms())
+                    .userParameters(mappedParams)
+                    .createdAt(now)
+                    .createdBy("SYSTEM")
+                    .updatedAt(now)
+                    .build();
+
+            environmentTable.putItem(environment);
+
+            return ResponseUtils.json(201, environment, mapper);
+        } catch (Exception e) {
+            return ResponseUtils.internalError("Error creating environment: " + e.getMessage(), mapper);
+        }
+    }
+
+    private List<CustomParameter> mapUserParameters(List<EnvironmentParameter> reqParams, List<CustomParameter> profileParams) {
+        if (reqParams != null) {
+            return reqParams.stream()
+                    .map(p -> CustomParameter.builder()
+                            .name(p.getName())
+                            .keyName(p.getName())
+                            .value(p.getValue())
+                            .build())
+                    .collect(Collectors.toList());
+        }
+        return profileParams;
+    }
+
+    private boolean environmentNameExistsInProject(String projectId, String name) {
+        QueryEnhancedRequest queryReq = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(projectId).build()))
+                .filterExpression(Expression.builder()
+                        .expression("#n = :nameVal")
+                        .expressionNames(Map.of("#n", "name"))
+                        .expressionValues(Map.of(":nameVal", AttributeValue.builder().s(name).build()))
+                        .build())
+                .build();
+
+        var pages = environmentTable.index(Constants.GSI_BY_PROJECT).query(queryReq);
+        for (var page : pages) {
+            if (!page.items().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

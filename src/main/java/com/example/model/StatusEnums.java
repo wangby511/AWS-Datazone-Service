@@ -9,7 +9,7 @@ public class StatusEnums {
      * Domain 资源的生命周期状态。
      */
     public static enum DomainStatus {
-        CREATING, // 默认创建状态
+        CREATING,
         AVAILABLE,
         CREATION_FAILED,
         DELETING,
@@ -21,11 +21,30 @@ public class StatusEnums {
      * Project 资源的生命周期状态。
      */
     public static enum ProjectStatus {
-        ACTIVE, // 默认创建状态
+        ACTIVE,
         DELETING,
         DELETE_FAILED,
         UPDATING,
         UPDATE_FAILED,
         MOVING
+    }
+
+    /**
+     * Environment 资源的生命周期状态（对齐 AWS DataZone EnvironmentStatus）。
+     */
+    public static enum EnvironmentStatus {
+        ACTIVE,
+        CREATING,
+        UPDATING,
+        DELETING,
+        CREATE_FAILED,
+        UPDATE_FAILED,
+        DELETE_FAILED,
+        VALIDATION_FAILED,
+        SUSPENDED,
+        DISABLED,
+        EXPIRED,
+        DELETED,
+        INACCESSIBLE
     }
 }

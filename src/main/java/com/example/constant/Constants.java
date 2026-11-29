@@ -2,14 +2,24 @@ package com.example.constant;
 
 public class Constants {
     public static final String GSI_BY_DOMAIN = "by-domain";
+    public static final String GSI_BY_PROJECT = "by-project";
+    public static final String GSI_BY_PROFILE = "by-profile";
+
     public static final String IAM_ROLE_ARN_REGEX = "^arn:aws[^:]*:iam::\\d{12}:(role|role/service-role)/[\\w+=,.@-]*$";
+    public static final String AWS_ACCOUNT_ID_REGEX = "^\\d{12}$";
+    public static final String AWS_REGION_REGEX = "^[a-z]{2}-[a-z]{4,10}-\\d$";
     public static final String ID_CHAR_POOL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
-    
+
     public static final String DOMAIN_ID_RULE_REFERENCE = "^dzd[-_][a-zA-Z0-9_-]{1,36}$";
     public static final int DOMAIN_ID_PAYLOAD_LENGTH = 36;
     public static final String PROJECT_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int PROJECT_ID_LENGTH = 36;
     public static final int DOMAIN_UNIT_ID_LENGTH = 36;
+    public static final String ENVIRONMENT_PROFILE_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final int ENVIRONMENT_PROFILE_ID_LENGTH = 36;
+    public static final String ENVIRONMENT_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final int ENVIRONMENT_ID_LENGTH = 36;
+    public static final String BLUEPRINT_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
 
     public static final int DEFAULT_MAX_RESULTS = 10;
     public static final int MIN_MAX_RESULTS = 1;
@@ -18,4 +28,5 @@ public class Constants {
     public static final String DEFAULT_DOMAIN_VERSION = "V2";
     public static final String DEFAULT_AWS_REGION = "us-east-1";
     public static final String DEFAULT_AWS_ACCOUNT_ID = "123456789012";
+    public static final String DEFAULT_ENVIRONMENT_PROVIDER = "Amazon DataZone";
 }

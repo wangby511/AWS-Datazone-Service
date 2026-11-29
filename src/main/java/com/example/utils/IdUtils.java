@@ -9,7 +9,7 @@ public class IdUtils {
 
     public static String generateDomainId() {
         StringBuilder sb = new StringBuilder("dzd");
-        sb.append(RANDOM.nextBoolean() ? '-' : '_'); 
+        sb.append(RANDOM.nextBoolean() ? '-' : '_');
         for (int i = 0; i < Constants.DOMAIN_ID_PAYLOAD_LENGTH; i++) {
             sb.append(CHAR_POOL.charAt(RANDOM.nextInt(CHAR_POOL.length())));
         }
@@ -22,6 +22,14 @@ public class IdUtils {
 
     public static String generateDomainUnitId() {
         return generateRandomId(Constants.DOMAIN_UNIT_ID_LENGTH);
+    }
+
+    public static String generateEnvironmentProfileId() {
+        return generateRandomId(Constants.ENVIRONMENT_PROFILE_ID_LENGTH);
+    }
+
+    public static String generateEnvironmentId() {
+        return generateRandomId(Constants.ENVIRONMENT_ID_LENGTH);
     }
 
     private static String generateRandomId(int length) {
@@ -41,6 +49,14 @@ public class IdUtils {
     public static String buildPortalUrl(String domainId) {
         String region = envOrDefault("AWS_REGION", Constants.DEFAULT_AWS_REGION);
         return String.format("https://%s.datazone.%s.on.aws", domainId, region);
+    }
+
+    public static String resolveDefaultAccountId() {
+        return envOrDefault("AWS_ACCOUNT_ID", Constants.DEFAULT_AWS_ACCOUNT_ID);
+    }
+
+    public static String resolveDefaultRegion() {
+        return envOrDefault("AWS_REGION", Constants.DEFAULT_AWS_REGION);
     }
 
     private static String envOrDefault(String key, String fallback) {

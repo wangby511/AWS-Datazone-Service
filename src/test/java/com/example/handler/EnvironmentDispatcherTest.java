@@ -4,6 +4,8 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.model.Domain;
+import com.example.model.Environment;
+import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.utils.PaginationUtils;
@@ -30,6 +32,10 @@ class EnvironmentDispatcherTest {
     private DynamoDbTable<Domain> mockDomainTable;
     @Mock
     private DynamoDbTable<Project> mockProjectTable;
+    @Mock
+    private DynamoDbTable<EnvironmentProfile> mockEnvProfileTable;
+    @Mock
+    private DynamoDbTable<Environment> mockEnvironmentTable;
 
     @Test
     void testDynamoDbBeanTableSchemas() {
@@ -39,6 +45,17 @@ class EnvironmentDispatcherTest {
         TableSchema<Project> projectSchema = TableSchema.fromBean(Project.class);
         assertEquals("id", projectSchema.tableMetadata().primaryPartitionKey());
         assertEquals("domainId", projectSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+
+        TableSchema<EnvironmentProfile> profileSchema = TableSchema.fromBean(EnvironmentProfile.class);
+        assertEquals("id", profileSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("domainId", profileSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("projectId", profileSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PROJECT));
+
+        TableSchema<Environment> envSchema = TableSchema.fromBean(Environment.class);
+        assertEquals("id", envSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("domainId", envSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("projectId", envSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PROJECT));
+        assertEquals("environmentProfileId", envSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PROFILE));
     }
 
     @Test
@@ -57,32 +74,44 @@ class EnvironmentDispatcherTest {
     }
 
     @Test
-    void testDispatcherRoutesV2DomainAndUpdatePaths() {
+    void testDispatcherRoutesV2DomainProfileAndEnvironmentPaths() {
         String domainId = "dzd-123456789012345678901234567890123456";
+        String profileId = "prof-123";
+        String envId = "env-123";
+
         Domain domain = Domain.builder().id(domainId).name("Sales").status(DomainStatus.AVAILABLE).build();
+        EnvironmentProfile profile = EnvironmentProfile.builder().id(profileId).domainId(domainId).name("GlueProfile").build();
+        Environment env = Environment.builder().id(envId).domainId(domainId).name("DevEnv").build();
+
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(domain);
+        when(mockEnvProfileTable.getItem(any(Key.class))).thenReturn(profile);
+        when(mockEnvironmentTable.getItem(any(Key.class))).thenReturn(env);
 
         EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
-                mockDomainTable, mockProjectTable, EnvironmentDispatcher.createDefaultObjectMapper());
+                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
+                EnvironmentDispatcher.createDefaultObjectMapper());
 
-        APIGatewayProxyRequestEvent getReq = new APIGatewayProxyRequestEvent()
+        assertEquals(200, dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
                 .withResource("/v2/domains/{domainIdentifier}")
                 .withHttpMethod("GET")
-                .withPathParameters(Map.of("domainIdentifier", domainId));
-        assertEquals(200, dispatcher.handleRequest(getReq, null).getStatusCode());
+                .withPathParameters(Map.of("domainIdentifier", domainId)), null).getStatusCode());
 
-        APIGatewayProxyRequestEvent putReq = new APIGatewayProxyRequestEvent()
-                .withResource("/v2/domains/{domainIdentifier}")
-                .withHttpMethod("PUT")
-                .withPathParameters(Map.of("domainIdentifier", domainId))
-                .withBody("{\"description\": \"Updated\"}");
-        assertEquals(200, dispatcher.handleRequest(putReq, null).getStatusCode());
+        assertEquals(200, dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
+                .withResource("/v2/domains/{domainIdentifier}/environment-profiles/{identifier}")
+                .withHttpMethod("GET")
+                .withPathParameters(Map.of("domainIdentifier", domainId, "identifier", profileId)), null).getStatusCode());
+
+        assertEquals(200, dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
+                .withResource("/v2/domains/{domainIdentifier}/environments/{identifier}")
+                .withHttpMethod("GET")
+                .withPathParameters(Map.of("domainIdentifier", domainId, "identifier", envId)), null).getStatusCode());
     }
 
     @Test
     void testUnknownRouteAndMethodReturnJsonErrors() {
         EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
-                mockDomainTable, mockProjectTable, EnvironmentDispatcher.createDefaultObjectMapper());
+                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
+                EnvironmentDispatcher.createDefaultObjectMapper());
 
         APIGatewayProxyResponseEvent notFound = dispatcher.handleRequest(
                 new APIGatewayProxyRequestEvent().withResource("/v2/unknown").withHttpMethod("GET"), null);

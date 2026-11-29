@@ -1,0 +1,263 @@
+package com.example.handler.api.environment;
+
+import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
+import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.example.constant.Constants;
+import com.example.handler.EnvironmentDispatcher;
+import com.example.model.Domain;
+import com.example.model.Environment;
+import com.example.model.EnvironmentProfile;
+import com.example.model.Project;
+import com.example.model.StatusEnums.DomainStatus;
+import com.example.model.StatusEnums.EnvironmentStatus;
+import com.example.model.StatusEnums.ProjectStatus;
+import com.example.utils.PaginationUtils;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import software.amazon.awssdk.core.pagination.sync.SdkIterable;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbIndex;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.Key;
+import software.amazon.awssdk.enhanced.dynamodb.model.Page;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class EnvironmentHandlersTest {
+
+    @Mock
+    private DynamoDbTable<Environment> mockEnvTable;
+    @Mock
+    private DynamoDbIndex<Environment> mockEnvDomainIndex;
+    @Mock
+    private DynamoDbIndex<Environment> mockEnvProjectIndex;
+    @Mock
+    private DynamoDbTable<Domain> mockDomainTable;
+    @Mock
+    private DynamoDbTable<Project> mockProjectTable;
+    @Mock
+    private DynamoDbTable<EnvironmentProfile> mockProfileTable;
+
+    private final ObjectMapper mapper = EnvironmentDispatcher.createDefaultObjectMapper();
+
+    private static final String DOMAIN_ID = "dzd-123456789012345678901234567890123456";
+    private static final String PROJECT_ID = "proj-1234567890123456789012345678901";
+    private static final String PROFILE_ID = "prof-1234567890123456789012345678901";
+    private static final String ENV_ID = "env-12345678901234567890123456789012";
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testCreateEnvironmentInheritsProfileAttributesAndSucceeds() {
+        CreateEnvironment handler = new CreateEnvironment(mockEnvTable, mockDomainTable, mockProjectTable, mockProfileTable, mapper);
+
+        when(mockDomainTable.getItem(any(Key.class)))
+                .thenReturn(Domain.builder().id(DOMAIN_ID).status(DomainStatus.AVAILABLE).build());
+        when(mockProjectTable.getItem(any(Key.class)))
+                .thenReturn(Project.builder().id(PROJECT_ID).domainId(DOMAIN_ID).projectStatus(ProjectStatus.ACTIVE).build());
+        when(mockProfileTable.getItem(any(Key.class)))
+                .thenReturn(EnvironmentProfile.builder()
+                        .id(PROFILE_ID)
+                        .domainId(DOMAIN_ID)
+                        .projectId(PROJECT_ID)
+                        .environmentBlueprintId("bp-datalake")
+                        .awsAccountId("111122223333")
+                        .awsAccountRegion("us-west-2")
+                        .build());
+
+        when(mockEnvTable.index(Constants.GSI_BY_PROJECT)).thenReturn(mockEnvProjectIndex);
+        SdkIterable<Page<Environment>> emptyPages = mock(SdkIterable.class);
+        when(mockEnvProjectIndex.query(any(QueryEnhancedRequest.class))).thenReturn(emptyPages);
+        when(emptyPages.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<Environment>emptyList())).iterator());
+
+        String body = String.format(
+                "{\"name\":\"Analytics Dev\",\"projectIdentifier\":\"%s\",\"environmentProfileIdentifier\":\"%s\",\"userParameters\":[{\"name\":\"glueDb\",\"value\":\"sales_db\"}]}",
+                PROJECT_ID, PROFILE_ID);
+
+        APIGatewayProxyResponseEvent resp = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withBody(body));
+
+        assertEquals(201, resp.getStatusCode());
+        ArgumentCaptor<Environment> captor = ArgumentCaptor.forClass(Environment.class);
+        verify(mockEnvTable).putItem(captor.capture());
+
+        Environment saved = captor.getValue();
+        assertEquals(DOMAIN_ID, saved.getDomainId());
+        assertEquals(PROJECT_ID, saved.getProjectId());
+        assertEquals(PROFILE_ID, saved.getEnvironmentProfileId());
+        assertEquals("bp-datalake", saved.getEnvironmentBlueprintId());
+        assertEquals("111122223333", saved.getAwsAccountId());
+        assertEquals("us-west-2", saved.getAwsAccountRegion());
+        assertEquals(EnvironmentStatus.ACTIVE, saved.getStatus());
+        assertEquals(1, saved.getUserParameters().size());
+        assertEquals("sales_db", saved.getUserParameters().get(0).getValue());
+    }
+
+    @Test
+    void testCreateEnvironmentProfileBelongsToAnotherProjectReturns409() {
+        CreateEnvironment handler = new CreateEnvironment(mockEnvTable, mockDomainTable, mockProjectTable, mockProfileTable, mapper);
+
+        when(mockDomainTable.getItem(any(Key.class)))
+                .thenReturn(Domain.builder().id(DOMAIN_ID).status(DomainStatus.AVAILABLE).build());
+        when(mockProjectTable.getItem(any(Key.class)))
+                .thenReturn(Project.builder().id(PROJECT_ID).domainId(DOMAIN_ID).projectStatus(ProjectStatus.ACTIVE).build());
+        when(mockProfileTable.getItem(any(Key.class)))
+                .thenReturn(EnvironmentProfile.builder()
+                        .id(PROFILE_ID)
+                        .domainId(DOMAIN_ID)
+                        .projectId("other-project-id")
+                        .build());
+
+        String body = String.format(
+                "{\"name\":\"Analytics Dev\",\"projectIdentifier\":\"%s\",\"environmentProfileIdentifier\":\"%s\"}",
+                PROJECT_ID, PROFILE_ID);
+
+        APIGatewayProxyResponseEvent resp = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withBody(body));
+
+        assertEquals(409, resp.getStatusCode());
+        verify(mockEnvTable, never()).putItem(any(Environment.class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testCreateEnvironmentDuplicateNameInProjectReturns409() {
+        CreateEnvironment handler = new CreateEnvironment(mockEnvTable, mockDomainTable, mockProjectTable, mockProfileTable, mapper);
+
+        when(mockDomainTable.getItem(any(Key.class)))
+                .thenReturn(Domain.builder().id(DOMAIN_ID).status(DomainStatus.AVAILABLE).build());
+        when(mockProjectTable.getItem(any(Key.class)))
+                .thenReturn(Project.builder().id(PROJECT_ID).domainId(DOMAIN_ID).projectStatus(ProjectStatus.ACTIVE).build());
+        when(mockProfileTable.getItem(any(Key.class)))
+                .thenReturn(EnvironmentProfile.builder().id(PROFILE_ID).domainId(DOMAIN_ID).projectId(PROJECT_ID).build());
+
+        when(mockEnvTable.index(Constants.GSI_BY_PROJECT)).thenReturn(mockEnvProjectIndex);
+        SdkIterable<Page<Environment>> existingPages = mock(SdkIterable.class);
+        when(mockEnvProjectIndex.query(any(QueryEnhancedRequest.class))).thenReturn(existingPages);
+        when(existingPages.iterator()).thenReturn(Collections.singletonList(
+                Page.create(List.of(Environment.builder().id("env-existing").name("Analytics Dev").build()))).iterator());
+
+        String body = String.format(
+                "{\"name\":\"Analytics Dev\",\"projectIdentifier\":\"%s\",\"environmentProfileIdentifier\":\"%s\"}",
+                PROJECT_ID, PROFILE_ID);
+
+        APIGatewayProxyResponseEvent resp = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withBody(body));
+
+        assertEquals(409, resp.getStatusCode());
+        verify(mockEnvTable, never()).putItem(any(Environment.class));
+    }
+
+    @Test
+    void testGetEnvironmentSuccessAndDomainMismatch() {
+        GetEnvironment handler = new GetEnvironment(mockEnvTable, mapper);
+        when(mockEnvTable.getItem(any(Key.class)))
+                .thenReturn(Environment.builder().id(ENV_ID).domainId(DOMAIN_ID).name("Dev").build());
+
+        assertEquals(200, handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", ENV_ID))).getStatusCode());
+
+        assertEquals(404, handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", "dzd-other", "identifier", ENV_ID))).getStatusCode());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testUpdateEnvironmentSuccess() {
+        UpdateEnvironment handler = new UpdateEnvironment(mockEnvTable, mockDomainTable, mapper);
+
+        when(mockDomainTable.getItem(any(Key.class)))
+                .thenReturn(Domain.builder().id(DOMAIN_ID).status(DomainStatus.AVAILABLE).build());
+        when(mockEnvTable.getItem(any(Key.class)))
+                .thenReturn(Environment.builder()
+                        .id(ENV_ID)
+                        .domainId(DOMAIN_ID)
+                        .projectId(PROJECT_ID)
+                        .name("Old Env")
+                        .status(EnvironmentStatus.ACTIVE)
+                        .build());
+        when(mockEnvTable.index(Constants.GSI_BY_PROJECT)).thenReturn(mockEnvProjectIndex);
+
+        SdkIterable<Page<Environment>> emptyPages = mock(SdkIterable.class);
+        when(mockEnvProjectIndex.query(any(QueryEnhancedRequest.class))).thenReturn(emptyPages);
+        when(emptyPages.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<Environment>emptyList())).iterator());
+
+        APIGatewayProxyResponseEvent resp = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", ENV_ID))
+                .withBody("{\"name\":\"New Env\",\"description\":\"Updated\",\"glossaryTerms\":[\"gt-1\"]}"));
+
+        assertEquals(200, resp.getStatusCode());
+        ArgumentCaptor<Environment> captor = ArgumentCaptor.forClass(Environment.class);
+        verify(mockEnvTable).putItem(captor.capture());
+        assertEquals("New Env", captor.getValue().getName());
+        assertEquals("Updated", captor.getValue().getDescription());
+        assertEquals(List.of("gt-1"), captor.getValue().getGlossaryTerms());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testListEnvironmentsWithFiltersAndInvalidStatus() {
+        ListEnvironments handler = new ListEnvironments(mockEnvTable, mockDomainTable, mapper);
+
+        when(mockDomainTable.getItem(any(Key.class))).thenReturn(Domain.builder().id(DOMAIN_ID).build());
+
+        // Invalid status filter -> 400
+        APIGatewayProxyResponseEvent badResp = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withQueryStringParameters(Map.of("status", "BAD_STATUS")));
+        assertEquals(400, badResp.getStatusCode());
+
+        // Valid filters + nextToken -> 200
+        when(mockEnvTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockEnvDomainIndex);
+        SdkIterable<Page<Environment>> pages = mock(SdkIterable.class);
+        when(mockEnvDomainIndex.query(any(QueryEnhancedRequest.class))).thenReturn(pages);
+        when(pages.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<Environment>emptyList())).iterator());
+
+        String token = PaginationUtils.encodeToken(Map.of(
+                "domainId", AttributeValue.builder().s(DOMAIN_ID).build(),
+                "id", AttributeValue.builder().s(ENV_ID).build()
+        ));
+
+        APIGatewayProxyResponseEvent okResp = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withQueryStringParameters(Map.of(
+                        "projectIdentifier", PROJECT_ID,
+                        "status", "ACTIVE",
+                        "name", "Analytics",
+                        "nextToken", token)));
+
+        assertEquals(200, okResp.getStatusCode());
+        ArgumentCaptor<QueryEnhancedRequest> captor = ArgumentCaptor.forClass(QueryEnhancedRequest.class);
+        verify(mockEnvDomainIndex).query(captor.capture());
+        assertNotNull(captor.getValue().filterExpression());
+        assertEquals(ENV_ID, captor.getValue().exclusiveStartKey().get("id").s());
+    }
+
+    @Test
+    void testDeleteEnvironmentSuccessReturns204() {
+        DeleteEnvironment handler = new DeleteEnvironment(mockEnvTable, mapper);
+
+        when(mockEnvTable.getItem(any(Key.class)))
+                .thenReturn(Environment.builder().id(ENV_ID).domainId(DOMAIN_ID).build());
+
+        APIGatewayProxyResponseEvent resp = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", ENV_ID)));
+
+        assertEquals(204, resp.getStatusCode());
+        verify(mockEnvTable, times(1)).deleteItem(any(Key.class));
+    }
+}

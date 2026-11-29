@@ -4,21 +4,33 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
+import com.example.model.Environment;
+import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 import software.amazon.awssdk.enhanced.dynamodb.Key;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 
 import java.util.Map;
 
 public class DeleteProject implements RouteHandler {
 
     private final DynamoDbTable<Project> projectTable;
+    private final DynamoDbTable<Environment> environmentTable;
+    private final DynamoDbTable<EnvironmentProfile> envProfileTable;
     private final ObjectMapper mapper;
 
-    public DeleteProject(DynamoDbTable<Project> projectTable, ObjectMapper mapper) {
+    public DeleteProject(
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            ObjectMapper mapper) {
         this.projectTable = projectTable;
+        this.environmentTable = environmentTable;
+        this.envProfileTable = envProfileTable;
         this.mapper = mapper;
     }
 
@@ -40,10 +52,13 @@ public class DeleteProject implements RouteHandler {
                 return ResponseUtils.validationError("Invalid project identifier format.", mapper);
             }
 
+            boolean skipDeletionCheck = false;
             Map<String, String> queryParams = request.getQueryStringParameters();
             if (queryParams != null && queryParams.containsKey("skipDeletionCheck")) {
                 String skipVal = queryParams.get("skipDeletionCheck");
-                if (skipVal != null && !"true".equalsIgnoreCase(skipVal) && !"false".equalsIgnoreCase(skipVal)) {
+                if ("true".equalsIgnoreCase(skipVal)) {
+                    skipDeletionCheck = true;
+                } else if (skipVal != null && !"false".equalsIgnoreCase(skipVal)) {
                     return ResponseUtils.validationError("skipDeletionCheck must be a boolean value.", mapper);
                 }
             }
@@ -52,6 +67,27 @@ public class DeleteProject implements RouteHandler {
 
             if (project == null || !domainIdentifier.equals(project.getDomainId())) {
                 return ResponseUtils.notFoundError("Project not found in this domain.", mapper);
+            }
+
+            if (!skipDeletionCheck) {
+                QueryEnhancedRequest byProject = QueryEnhancedRequest.builder()
+                        .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(identifier).build()))
+                        .limit(1)
+                        .build();
+
+                var envPages = environmentTable.index(Constants.GSI_BY_PROJECT).query(byProject).iterator();
+                if (envPages.hasNext() && !envPages.next().items().isEmpty()) {
+                    return ResponseUtils.conflictError(
+                            "Project cannot be deleted while environments still exist. Delete environments first or pass skipDeletionCheck=true.",
+                            mapper);
+                }
+
+                var profilePages = envProfileTable.index(Constants.GSI_BY_PROJECT).query(byProject).iterator();
+                if (profilePages.hasNext() && !profilePages.next().items().isEmpty()) {
+                    return ResponseUtils.conflictError(
+                            "Project cannot be deleted while environment profiles still exist. Delete environment profiles first or pass skipDeletionCheck=true.",
+                            mapper);
+                }
             }
 
             projectTable.deleteItem(Key.builder().partitionValue(identifier).build());
