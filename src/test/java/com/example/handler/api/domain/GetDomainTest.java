@@ -2,6 +2,7 @@ package com.example.handler.api.domain;
 
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.example.handler.EnvironmentDispatcher;
 import com.example.model.Domain;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,16 +19,16 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class GetDomainTest {
 
     @Mock
     private DynamoDbTable<Domain> mockTable;
-    private ObjectMapper objectMapper = new ObjectMapper();
+    private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private GetDomain handler;
-    
+
     private static final String VALID_DOMAIN_ID = "dzd-123456789012345678901234567890123456";
 
     @BeforeEach
@@ -37,9 +38,10 @@ class GetDomainTest {
 
     @Test
     void testSuccessfulRetrieval() throws Exception {
-        Domain domain = new Domain();
-        domain.setIdentifier(VALID_DOMAIN_ID);
-        domain.setName("Test Domain");
+        Domain domain = Domain.builder()
+                .id(VALID_DOMAIN_ID)
+                .name("Test Domain")
+                .build();
 
         when(mockTable.getItem(any(Key.class))).thenReturn(domain);
 
@@ -49,7 +51,8 @@ class GetDomainTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(200, response.getStatusCode());
-        assertTrue(response.getBody().contains(VALID_DOMAIN_ID));
+        Domain returned = objectMapper.readValue(response.getBody(), Domain.class);
+        assertEquals(VALID_DOMAIN_ID, returned.getId());
     }
 
     @Test
@@ -60,7 +63,7 @@ class GetDomainTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(400, response.getStatusCode());
-        assertEquals("Missing identifier.", response.getBody());
+        assertTrue(response.getBody().contains("Missing identifier."));
     }
 
     @Test
@@ -71,7 +74,7 @@ class GetDomainTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(400, response.getStatusCode());
-        assertEquals("Invalid identifier format.", response.getBody());
+        assertTrue(response.getBody().contains("Invalid identifier format."));
     }
 
     @Test
@@ -84,6 +87,7 @@ class GetDomainTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(404, response.getStatusCode());
-        assertEquals("Domain not found.", response.getBody());
+        assertEquals("ResourceNotFoundException", response.getHeaders().get("x-amzn-ErrorType"));
+        assertTrue(response.getBody().contains("Domain not found."));
     }
 }

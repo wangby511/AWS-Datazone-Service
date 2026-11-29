@@ -2,6 +2,7 @@ package com.example.handler.api.project;
 
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.example.handler.EnvironmentDispatcher;
 import com.example.model.Project;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,6 +16,7 @@ import software.amazon.awssdk.enhanced.dynamodb.Key;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -23,11 +25,11 @@ class DeleteProjectTest {
 
     @Mock
     private DynamoDbTable<Project> mockTable;
-    private ObjectMapper objectMapper = new ObjectMapper();
+    private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private DeleteProject handler;
-    
+
     private static final String VALID_DOMAIN_ID = "dzd-123456789012345678901234567890123456";
-    private static final String VALID_PROJECT_ID = "proj-1234567890123456789012345678901"; // 36 chars
+    private static final String VALID_PROJECT_ID = "proj-1234567890123456789012345678901";
 
     @BeforeEach
     void setUp() {
@@ -35,12 +37,12 @@ class DeleteProjectTest {
     }
 
     @Test
-    void testSuccessfulDeletion() {
-        Project mockProject = new Project();
-        mockProject.setId(VALID_PROJECT_ID);
-        mockProject.setDomainIdentifier(VALID_DOMAIN_ID);
+    void testSuccessfulDeletionReturns202() {
+        Project mockProject = Project.builder()
+                .id(VALID_PROJECT_ID)
+                .domainId(VALID_DOMAIN_ID)
+                .build();
 
-        // First get to verify ownership
         when(mockTable.getItem(any(Key.class))).thenReturn(mockProject);
 
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
@@ -48,13 +50,12 @@ class DeleteProjectTest {
 
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
-        assertEquals(204, response.getStatusCode());
+        assertEquals(202, response.getStatusCode());
         verify(mockTable, times(1)).deleteItem(any(Key.class));
     }
 
     @Test
     void testProjectNotFoundReturns404() {
-        // Get returns null
         when(mockTable.getItem(any(Key.class))).thenReturn(null);
 
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
@@ -63,15 +64,16 @@ class DeleteProjectTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(404, response.getStatusCode());
-        assertEquals("Project not found in this domain.", response.getBody());
+        assertTrue(response.getBody().contains("Project not found in this domain."));
         verify(mockTable, never()).deleteItem(any(Key.class));
     }
 
     @Test
     void testDomainMismatchReturns404() {
-        Project mockProject = new Project();
-        mockProject.setId(VALID_PROJECT_ID);
-        mockProject.setDomainIdentifier("OTHER_DOMAIN");
+        Project mockProject = Project.builder()
+                .id(VALID_PROJECT_ID)
+                .domainId("dzd-other")
+                .build();
 
         when(mockTable.getItem(any(Key.class))).thenReturn(mockProject);
 
@@ -81,10 +83,10 @@ class DeleteProjectTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(404, response.getStatusCode());
-        assertEquals("Project not found in this domain.", response.getBody());
+        assertTrue(response.getBody().contains("Project not found in this domain."));
         verify(mockTable, never()).deleteItem(any(Key.class));
     }
-    
+
     @Test
     void testInvalidIdFormatReturns400() {
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
@@ -93,6 +95,18 @@ class DeleteProjectTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(400, response.getStatusCode());
-        assertEquals("Invalid project identifier format.", response.getBody());
+        assertTrue(response.getBody().contains("Invalid project identifier format."));
+    }
+
+    @Test
+    void testInvalidSkipDeletionCheckReturns400() {
+        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID, "identifier", VALID_PROJECT_ID))
+                .withQueryStringParameters(Map.of("skipDeletionCheck", "yes"));
+
+        APIGatewayProxyResponseEvent response = handler.handle(request);
+
+        assertEquals(400, response.getStatusCode());
+        verify(mockTable, never()).deleteItem(any(Key.class));
     }
 }

@@ -2,6 +2,7 @@ package com.example.handler.api.domain;
 
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.example.handler.EnvironmentDispatcher;
 import com.example.model.Domain;
 import com.example.utils.PaginationUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -33,7 +34,7 @@ class ListDomainsTest {
 
     @Mock
     private DynamoDbTable<Domain> mockTable;
-    private ObjectMapper objectMapper = new ObjectMapper();
+    private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private ListDomains handler;
 
     @BeforeEach
@@ -54,7 +55,7 @@ class ListDomainsTest {
         when(mockIterator.next()).thenReturn(mockPage);
 
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent();
-        
+
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(200, response.getStatusCode());
@@ -62,7 +63,7 @@ class ListDomainsTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void testListWithParamsAndNextToken() {
+    void testListWithParamsStatusFilterAndNextToken() {
         PageIterable<Domain> mockPageIterable = mock(PageIterable.class);
         Iterator<Page<Domain>> mockIterator = mock(Iterator.class);
         Page<Domain> mockPage = Page.create(Collections.emptyList());
@@ -73,11 +74,11 @@ class ListDomainsTest {
         when(mockIterator.next()).thenReturn(mockPage);
 
         String token = PaginationUtils.encodeToken(Map.of(
-                "identifier", AttributeValue.builder().s("dzd-last-id").build()
+                "id", AttributeValue.builder().s("dzd-last-id").build()
         ));
 
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withQueryStringParameters(Map.of("maxResults", "5", "nextToken", token));
+                .withQueryStringParameters(Map.of("maxResults", "5", "status", "AVAILABLE", "nextToken", token));
 
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
@@ -87,8 +88,19 @@ class ListDomainsTest {
         verify(mockTable).scan(captor.capture());
         ScanEnhancedRequest captured = captor.getValue();
         assertEquals(5, captured.limit());
+        assertNotNull(captured.filterExpression());
         assertNotNull(captured.exclusiveStartKey());
-        assertEquals("dzd-last-id", captured.exclusiveStartKey().get("identifier").s());
+        assertEquals("dzd-last-id", captured.exclusiveStartKey().get("id").s());
+    }
+
+    @Test
+    void testInvalidStatusFilterReturns400() {
+        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
+                .withQueryStringParameters(Map.of("status", "UNKNOWN_STATUS"));
+
+        APIGatewayProxyResponseEvent response = handler.handle(request);
+
+        assertEquals(400, response.getStatusCode());
     }
 
     @Test

@@ -1,10 +1,10 @@
 package com.example.utils;
 
 import com.example.constant.Constants;
-import java.util.Random;
+import java.security.SecureRandom;
 
 public class IdUtils {
-    private static final Random RANDOM = new Random();
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final String CHAR_POOL = Constants.ID_CHAR_POOL;
 
     public static String generateDomainId() {
@@ -17,10 +17,34 @@ public class IdUtils {
     }
 
     public static String generateProjectId() {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < Constants.PROJECT_ID_LENGTH; i++) {
+        return generateRandomId(Constants.PROJECT_ID_LENGTH);
+    }
+
+    public static String generateDomainUnitId() {
+        return generateRandomId(Constants.DOMAIN_UNIT_ID_LENGTH);
+    }
+
+    private static String generateRandomId(int length) {
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
             sb.append(CHAR_POOL.charAt(RANDOM.nextInt(CHAR_POOL.length())));
         }
         return sb.toString();
+    }
+
+    public static String buildDomainArn(String domainId) {
+        String region = envOrDefault("AWS_REGION", Constants.DEFAULT_AWS_REGION);
+        String accountId = envOrDefault("AWS_ACCOUNT_ID", Constants.DEFAULT_AWS_ACCOUNT_ID);
+        return String.format("arn:aws:datazone:%s:%s:domain/%s", region, accountId, domainId);
+    }
+
+    public static String buildPortalUrl(String domainId) {
+        String region = envOrDefault("AWS_REGION", Constants.DEFAULT_AWS_REGION);
+        return String.format("https://%s.datazone.%s.on.aws", domainId, region);
+    }
+
+    private static String envOrDefault(String key, String fallback) {
+        String value = System.getenv(key);
+        return (value != null && !value.isBlank()) ? value : fallback;
     }
 }

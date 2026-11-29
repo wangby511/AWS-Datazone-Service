@@ -4,7 +4,7 @@
 [![Build](https://img.shields.io/badge/Build-Maven-blue)](https://maven.apache.org/)
 [![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20DynamoDB-yellow)](https://aws.amazon.com/)
 
-这是一个基于 AWS Lambda 和 DynamoDB 构建的后端服务，旨在模拟 AWS DataZone 的核心资源管理功能。当前提供 **Domain (领域)** 和 **Project (项目)** 的层级管理能力，采用 RESTful API 设计。
+这是一个基于 AWS Lambda 和 DynamoDB 构建的后端服务，对照 [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html) 模拟核心资源管理功能。当前提供 **Domain (领域)** 和 **Project (项目)** 的完整 CRUD、`/v2` RESTful 契约与跨资源关系校验。
 
 ## 📚 目录
 - [架构设计](#-架构设计)
@@ -16,11 +16,11 @@
 
 ## 🏗 架构设计
 
-* **计算层**: AWS Lambda (Java 17) 接收 API Gateway 的代理请求。
-* **分发层**: `EnvironmentDispatcher` 负责根据 API Gateway Resource Path 和 HTTP Method 将请求路由到具体的 `RouteHandler`。
-* **存储层**: Amazon DynamoDB (使用 AWS SDK v2 Enhanced Client，`@DynamoDbPartitionKey` / `@DynamoDbSecondaryPartitionKey` 注解声明在 getter 方法上)。
-    * **Domain 表**: 存储领域信息，主键为 `identifier`。
-    * **Project 表**: 存储项目信息，主键为 `id`，通过 GSI `by-domain` (`domainIdentifier`) 关联 Domain。
+* **计算层**: AWS Lambda (Java 17) 接收 API Gateway 代理请求。
+* **分发层**: `EnvironmentDispatcher` 根据 `/v2` Resource Path 和 HTTP Method 路由到对应 `RouteHandler`，并统一配置 Jackson (`NON_NULL`) 与 AWS 风格 JSON 错误响应 (`Content-Type: application/json`、`x-amzn-ErrorType`)。
+* **存储层**: Amazon DynamoDB (AWS SDK v2 Enhanced Client，`@DynamoDbPartitionKey` / `@DynamoDbSecondaryPartitionKey` 声明在 getter 方法上)。
+    * **Domain 表**: 主键 `id` (`dzd[-_][a-zA-Z0-9_-]{1,36}`)。
+    * **Project 表**: 主键 `id` (`[a-zA-Z0-9_-]{1,36}`)，GSI `by-domain` (Partition Key: `domainId`)。
 
 ## 🚀 快速开始
 
@@ -29,69 +29,56 @@
 * Apache Maven 3.8+
 
 ### 构建项目
-在当前目录下运行 Maven 命令打包 Fat Jar：
-
 ```bash
 mvn clean package
 ```
-
 > 构建成功后，`target/` 目录下会生成 `aws-datazone-api-1.0-SNAPSHOT.jar`。
 
 ### 运行测试
-执行所有单元测试（JUnit 5 + Mockito）：
-
 ```bash
-mvn test
+mvn clean test
 ```
 
 ---
 
 ## 📖 API 文档
 
-> 路径参数说明：由于 API Gateway 不允许在同一父路径 `/domains` 下定义两个不同的动态路径参数，单个 Domain 接口与嵌套 Project 接口统一使用 `{domainIdentifier}`。
+> 路径参数说明：由于 API Gateway 不允许在同一父路径 `/v2/domains` 下定义两个不同的动态路径参数，单个 Domain 接口与嵌套 Project 接口统一使用 `{domainIdentifier}`。
 
 ### 1. Domain 接口
-**Base Path:** `/domains`
+**Base Path:** `/v2/domains`
 
-| 方法 | URI | 描述 | 请求/响应示例 |
+| 方法 | URI | 描述 | 请求 / 响应说明 |
 | :--- | :--- | :--- | :--- |
-| **POST** | `/` | 创建 Domain | **Body:** `{ "name": "Sales", "description": "Sales Data", "domainExecutionRole": "arn:aws:iam::123456789012:role/ExecRole" }`<br>**Resp (201):** `{ "identifier": "dzd-...", ... }` |
-| **GET** | `/` | 查询列表 | **Params:** `?maxResults=10&nextToken=...` (`maxResults` 范围 `1-50`)<br>**Resp (200):** `{ "items": [...], "nextToken": "..." }` |
-| **GET** | `/{domainIdentifier}` | 获取详情 | **Path:** `domainIdentifier` (e.g., `dzd-abc-123`) |
-| **DELETE** | `/{domainIdentifier}` | 删除 Domain | **Resp:** `204 No Content` |
+| **POST** | `/` | 创建 Domain (`CreateDomain`) | **Body:** `{ "name", "description?", "domainExecutionRole", "serviceRole?", "kmsKeyIdentifier?", "clientToken?", "domainVersion?", "tags?" }`<br>**Resp (201):** `{ "id": "dzd-...", "arn": "...", "rootDomainUnitId": "...", "portalUrl": "...", "status": "AVAILABLE", ... }` |
+| **GET** | `/` | 查询列表 (`ListDomains`) | **Params:** `?status=AVAILABLE&maxResults=10&nextToken=...` (`maxResults`: `1-50`)<br>**Resp (200):** `{ "items": [...], "nextToken": "..." }` |
+| **GET** | `/{domainIdentifier}` | 获取详情 (`GetDomain`) | **Resp (200):** Domain 详情；不存在返回 `404 ResourceNotFoundException` |
+| **PUT** | `/{domainIdentifier}` | 更新 Domain (`UpdateDomain`) | **Body:** `{ "name?", "description?", "domainExecutionRole?", "serviceRole?", "clientToken?" }`<br>**Resp (200):** 更新后的 Domain；`DELETING`/`DELETED` 状态返回 `409 ConflictException` |
+| **DELETE** | `/{domainIdentifier}` | 删除 Domain (`DeleteDomain`) | **Params:** `?skipDeletionCheck=true` 或 `?cascadeDelete=true`（二者不可同时为 `true`）<br>**Resp (202):** `{ "status": "DELETING" }`；若仍有子 Project 且未跳过/级联则返回 `409 ConflictException` |
 
 ### 2. Project 接口
-**Base Path:** `/domains/{domainIdentifier}/projects`
+**Base Path:** `/v2/domains/{domainIdentifier}/projects`
 
-| 方法 | URI | 描述 | 请求/响应示例 |
+| 方法 | URI | 描述 | 请求 / 响应说明 |
 | :--- | :--- | :--- | :--- |
-| **POST** | `/` | 创建 Project | **Body:** `{ "name": "Q1 Analysis", "description": "Q1 report" }`<br>**Resp (201):** `{ "id": "random-36-chars", "domainIdentifier": "...", ... }` |
-| **GET** | `/` | 查询列表 | **Params:** `?maxResults=10&nextToken=...` (`maxResults` 范围 `1-50`) |
-| **GET** | `/{identifier}` | 获取详情 | **Path:** `domainIdentifier`, `identifier` (Project ID) |
-| **DELETE** | `/{identifier}` | 删除 Project | **Resp:** `204 No Content` |
+| **POST** | `/` | 创建 Project (`CreateProject`) | **Body:** `{ "name", "description?", "glossaryTerms?", "domainUnitId?", "projectProfileId?" }`<br>**Resp (201):** `{ "id": "...", "domainId": "dzd-...", "projectStatus": "ACTIVE", ... }` |
+| **GET** | `/` | 查询列表 (`ListProjects`) | **Params:** `?name=...&maxResults=10&nextToken=...` (`maxResults`: `1-50`)<br>**Resp (200):** `{ "items": [...], "nextToken": "..." }` |
+| **GET** | `/{identifier}` | 获取详情 (`GetProject`) | **Resp (200):** Project 详情；归属 Domain 不匹配返回 `404` |
+| **PATCH** | `/{identifier}` | 更新 Project (`UpdateProject`) | **Body:** `{ "name?", "description?", "glossaryTerms?" }`<br>**Resp (200):** 更新后的 Project；同 Domain 下重名返回 `409 ConflictException` |
+| **DELETE** | `/{identifier}` | 删除 Project (`DeleteProject`) | **Params:** `?skipDeletionCheck=true|false`<br>**Resp (202):** 空响应体 |
 
 ---
 
 ## 💻 开发指南
 
-### 项目结构
-```text
-src/main/java/com/example/
-├── constant/       # 常量定义 (Regex, ID规则, GSI 名称)
-├── dto/            # API 请求体对象 (Request Body)
-├── handler/        # Lambda 入口及路由分发
-│   └── api/        # 具体业务逻辑 (Create/Get/List/Delete)
-├── model/          # DynamoDB 数据模型 (@DynamoDbBean)
-└── utils/          # 工具类 (ID生成, Base64 分页 Token)
-```
-
-### 关键逻辑
-1. **ID 生成**:
-    * Domain ID: `dzd[-_][Random(36)]`
-    * Project ID: `[Random(36)]`
-2. **分页处理**:
-    * `PaginationUtils` 将 DynamoDB `lastEvaluatedKey` 编码为 URL-safe Base64 `nextToken`（UTF-8），查询下一页时解码还原为 `exclusiveStartKey`。
-    * `maxResults` 校验范围为 `1 ~ 50`（默认 `10`），非法值或损坏的 `nextToken` 返回 `400`。
-3. **校验**:
-    * 所有 ID 和 IAM Role ARN 均通过正则表达式校验。
-    * Project 操作会校验其是否归属于路径中指定的 Domain。
+### 跨资源关系与校验规则
+1. **Domain -> Project 强依赖**：
+   * `CreateProject` / `UpdateProject` 要求父 Domain 存在 (`404`) 且处于 `AVAILABLE` 状态 (`409`)。
+   * `ListProjects` 会先校验父 Domain 存在 (`404`)，再按 GSI `by-domain` (`domainId`) 查询。
+   * 同一个 Domain 下 Project 名称唯一，重复创建或重命名返回 `409 ConflictException`。
+   * `DeleteDomain` 默认检查该 Domain 下是否存在 Project，存在时返回 `409 ConflictException`；支持 `cascadeDelete=true` 级联删除子 Project，或 `skipDeletionCheck=true` 跳过检查。
+2. **统一错误契约**：
+   * 所有错误响应均为 JSON：`{ "code": "<ErrorType>", "message": "..." }`，并附带 `x-amzn-ErrorType` Header（`ValidationException` / `ResourceNotFoundException` / `ConflictException` / `InternalServerException`）。
+3. **分页处理**：
+   * `PaginationUtils` 将 DynamoDB `lastEvaluatedKey` 编码为 URL-safe Base64 `nextToken`（UTF-8），查询下一页时解码还原并校验关键属性（`id` / `domainId`）。
+   * `maxResults` 范围 `1 ~ 50`（默认 `10`）。

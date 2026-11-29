@@ -1,31 +1,32 @@
 package com.example.handler.api.domain;
 
-import com.example.handler.api.RouteHandler;
-import com.example.utils.PaginationUtils;
-import com.example.model.Domain;
-import com.example.model.PaginatedResult;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.example.constant.Constants;
+import com.example.handler.api.RouteHandler;
+import com.example.model.Domain;
+import com.example.model.PaginatedResult;
+import com.example.model.StatusEnums.DomainStatus;
+import com.example.utils.PaginationUtils;
+import com.example.utils.ResponseUtils;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.Expression;
 import software.amazon.awssdk.enhanced.dynamodb.model.ScanEnhancedRequest;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
-import java.util.Map;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 public class ListDomains implements RouteHandler {
-    
-    private static final int DEFAULT_MAX_RESULTS = 10;
-    private static final int MIN_MAX_RESULTS = 1;
-    private static final int MAX_MAX_RESULTS = 50;
 
-    private final DynamoDbTable<Domain> domainTable; 
+    private final DynamoDbTable<Domain> domainTable;
     private final ObjectMapper mapper;
 
-    public ListDomains(DynamoDbTable<Domain> domainTable, ObjectMapper mapper) { 
-        this.domainTable = domainTable; 
-        this.mapper = mapper; 
+    public ListDomains(DynamoDbTable<Domain> domainTable, ObjectMapper mapper) {
+        this.domainTable = domainTable;
+        this.mapper = mapper;
     }
 
     @Override
@@ -33,36 +34,46 @@ public class ListDomains implements RouteHandler {
         try {
             Map<String, String> queryParams = request.getQueryStringParameters();
             String nextToken = (queryParams != null) ? queryParams.get("nextToken") : null;
-            int maxNumber = DEFAULT_MAX_RESULTS;
+            String statusParam = (queryParams != null) ? queryParams.get("status") : null;
+
+            int maxNumber = Constants.DEFAULT_MAX_RESULTS;
             if (queryParams != null && queryParams.containsKey("maxResults")) {
-                try { 
-                    maxNumber = Integer.parseInt(queryParams.get("maxResults")); 
+                try {
+                    maxNumber = Integer.parseInt(queryParams.get("maxResults"));
                 } catch (NumberFormatException e) {
-                    return new APIGatewayProxyResponseEvent()
-                            .withStatusCode(400)
-                            .withBody("Invalid maxResults parameter.");
+                    return ResponseUtils.validationError("Invalid maxResults parameter.", mapper);
                 }
-                if (maxNumber < MIN_MAX_RESULTS || maxNumber > MAX_MAX_RESULTS) {
-                    return new APIGatewayProxyResponseEvent()
-                            .withStatusCode(400)
-                            .withBody("maxResults must be between 1 and 50.");
+                if (maxNumber < Constants.MIN_MAX_RESULTS || maxNumber > Constants.MAX_MAX_RESULTS) {
+                    return ResponseUtils.validationError("maxResults must be between 1 and 50.", mapper);
                 }
             }
 
             ScanEnhancedRequest.Builder scanBuilder = ScanEnhancedRequest.builder().limit(maxNumber);
-            
+
+            if (statusParam != null && !statusParam.isBlank()) {
+                DomainStatus statusFilter;
+                try {
+                    statusFilter = DomainStatus.valueOf(statusParam);
+                } catch (IllegalArgumentException e) {
+                    return ResponseUtils.validationError("Invalid status filter: " + statusParam, mapper);
+                }
+                scanBuilder.filterExpression(Expression.builder()
+                        .expression("#s = :statusVal")
+                        .expressionNames(Map.of("#s", "status"))
+                        .expressionValues(Map.of(":statusVal", AttributeValue.builder().s(statusFilter.name()).build()))
+                        .build());
+            }
+
             if (nextToken != null && !nextToken.isEmpty()) {
                 Map<String, AttributeValue> key = PaginationUtils.decodeToken(nextToken);
-                if (key == null || !key.containsKey("identifier")) {
-                    return new APIGatewayProxyResponseEvent()
-                            .withStatusCode(400)
-                            .withBody("Invalid nextToken.");
+                if (key == null || !key.containsKey("id")) {
+                    return ResponseUtils.validationError("Invalid nextToken.", mapper);
                 }
                 scanBuilder.exclusiveStartKey(key);
             }
 
             var pageIterator = domainTable.scan(scanBuilder.build()).iterator();
-            List<Domain> items = java.util.Collections.emptyList();
+            List<Domain> items = Collections.emptyList();
             String newNextToken = null;
 
             if (pageIterator.hasNext()) {
@@ -72,14 +83,9 @@ public class ListDomains implements RouteHandler {
             }
 
             PaginatedResult<Domain> result = new PaginatedResult<>(items, newNextToken);
-            
-            return new APIGatewayProxyResponseEvent()
-                    .withStatusCode(200)
-                    .withBody(mapper.writeValueAsString(result));
-        } catch (Exception e) { 
-            return new APIGatewayProxyResponseEvent()
-                    .withStatusCode(500)
-                    .withBody("Error listing domains: " + e.getMessage()); 
+            return ResponseUtils.json(200, result, mapper);
+        } catch (Exception e) {
+            return ResponseUtils.internalError("Error listing domains: " + e.getMessage(), mapper);
         }
     }
 }

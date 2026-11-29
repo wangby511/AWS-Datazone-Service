@@ -8,6 +8,8 @@ import lombok.Builder;
 import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
 
+import java.util.Map;
+
 @DynamoDbBean
 @Data
 @Builder
@@ -15,7 +17,9 @@ import lombok.AllArgsConstructor;
 @AllArgsConstructor
 public class Domain {
 
-    private String identifier;
+    private String id;
+
+    private String arn;
 
     private String name;
 
@@ -23,10 +27,26 @@ public class Domain {
 
     private String domainExecutionRole; // IAM 执行角色 ARN
 
-    private DomainStatus status; // 生命周期状态 (e.g., CREATING, AVAILABLE)
+    private String serviceRole; // 服务角色 ARN (可选)
+
+    private String kmsKeyIdentifier;
+
+    private String rootDomainUnitId;
+
+    private String portalUrl;
+
+    private String domainVersion;
+
+    private DomainStatus status; // 生命周期状态 (e.g., CREATING, AVAILABLE, DELETING)
+
+    private Map<String, String> tags;
+
+    private String createdAt;
+
+    private String lastUpdatedAt;
 
     @DynamoDbPartitionKey
-    public String getIdentifier() {
-        return identifier;
+    public String getId() {
+        return id;
     }
 }

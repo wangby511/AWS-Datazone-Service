@@ -10,6 +10,8 @@ import lombok.Builder;
 import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
 
+import java.util.List;
+
 @DynamoDbBean
 @Data
 @Builder
@@ -19,13 +21,27 @@ public class Project {
 
     private String id;
 
-    private String domainIdentifier;
+    private String domainId;
+
+    private String domainUnitId;
 
     private String name;
 
     private String description;
-    
-    private ProjectStatus status;
+
+    private List<String> glossaryTerms;
+
+    private String projectProfileId;
+
+    private ProjectStatus projectStatus;
+
+    private String createdAt;
+
+    private String createdBy;
+
+    private String lastUpdatedAt;
+
+    private String lastUpdatedBy;
 
     @DynamoDbPartitionKey
     public String getId() {
@@ -33,7 +49,7 @@ public class Project {
     }
 
     @DynamoDbSecondaryPartitionKey(indexNames = Constants.GSI_BY_DOMAIN)
-    public String getDomainIdentifier() {
-        return domainIdentifier;
+    public String getDomainId() {
+        return domainId;
     }
 }

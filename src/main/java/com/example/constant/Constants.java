@@ -9,4 +9,13 @@ public class Constants {
     public static final int DOMAIN_ID_PAYLOAD_LENGTH = 36;
     public static final String PROJECT_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int PROJECT_ID_LENGTH = 36;
+    public static final int DOMAIN_UNIT_ID_LENGTH = 36;
+
+    public static final int DEFAULT_MAX_RESULTS = 10;
+    public static final int MIN_MAX_RESULTS = 1;
+    public static final int MAX_MAX_RESULTS = 50;
+
+    public static final String DEFAULT_DOMAIN_VERSION = "V2";
+    public static final String DEFAULT_AWS_REGION = "us-east-1";
+    public static final String DEFAULT_AWS_ACCOUNT_ID = "123456789012";
 }

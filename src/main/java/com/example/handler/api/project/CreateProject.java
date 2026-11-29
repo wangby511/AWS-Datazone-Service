@@ -1,24 +1,38 @@
 package com.example.handler.api.project;
 
-import com.example.handler.api.RouteHandler;
-import com.example.model.Project;
-import com.example.model.StatusEnums.ProjectStatus;
-import com.example.dto.CreateProjectRequest;
-import com.example.utils.IdUtils;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.example.constant.Constants;
+import com.example.dto.CreateProjectRequest;
+import com.example.handler.api.RouteHandler;
+import com.example.model.Domain;
+import com.example.model.Project;
+import com.example.model.StatusEnums.DomainStatus;
+import com.example.model.StatusEnums.ProjectStatus;
+import com.example.utils.IdUtils;
+import com.example.utils.ResponseUtils;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.Expression;
+import software.amazon.awssdk.enhanced.dynamodb.Key;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+
+import java.time.Instant;
 import java.util.Map;
 
 public class CreateProject implements RouteHandler {
-    
-    private final DynamoDbTable<Project> projectTable; 
+
+    private final DynamoDbTable<Project> projectTable;
+    private final DynamoDbTable<Domain> domainTable;
     private final ObjectMapper mapper;
 
-    public CreateProject(DynamoDbTable<Project> projectTable, ObjectMapper mapper) { 
-        this.projectTable = projectTable; 
-        this.mapper = mapper; 
+    public CreateProject(DynamoDbTable<Project> projectTable, DynamoDbTable<Domain> domainTable, ObjectMapper mapper) {
+        this.projectTable = projectTable;
+        this.domainTable = domainTable;
+        this.mapper = mapper;
     }
 
     @Override
@@ -26,36 +40,86 @@ public class CreateProject implements RouteHandler {
         try {
             Map<String, String> pathParams = request.getPathParameters();
             String domainIdentifier = (pathParams != null) ? pathParams.get("domainIdentifier") : null;
-            if (domainIdentifier == null) {
-                return new APIGatewayProxyResponseEvent()
-                        .withStatusCode(400)
-                        .withBody("Missing domainIdentifier.");
+            if (domainIdentifier == null || domainIdentifier.isBlank()) {
+                return ResponseUtils.validationError("Missing domainIdentifier.", mapper);
             }
-            
-            CreateProjectRequest reqBody = mapper.readValue(request.getBody(), CreateProjectRequest.class);
-            if (reqBody.getName() == null || reqBody.getName().isEmpty()) {
-                return new APIGatewayProxyResponseEvent()
-                        .withStatusCode(400)
-                        .withBody("Missing project name.");
+            if (!domainIdentifier.matches(Constants.DOMAIN_ID_RULE_REFERENCE)) {
+                return ResponseUtils.validationError("Invalid domainIdentifier format.", mapper);
+            }
+            if (request.getBody() == null || request.getBody().isBlank()) {
+                return ResponseUtils.validationError("Request body is required.", mapper);
             }
 
+            CreateProjectRequest reqBody;
+            try {
+                reqBody = mapper.readValue(request.getBody(), CreateProjectRequest.class);
+            } catch (JsonProcessingException e) {
+                return ResponseUtils.validationError("Invalid JSON request body.", mapper);
+            }
+
+            if (reqBody.getName() == null || reqBody.getName().isBlank()) {
+                return ResponseUtils.validationError("Missing project name.", mapper);
+            }
+
+            // Cross-resource validation: parent Domain must exist and be AVAILABLE
+            Domain domain = domainTable.getItem(Key.builder().partitionValue(domainIdentifier).build());
+            if (domain == null) {
+                return ResponseUtils.notFoundError("Domain not found.", mapper);
+            }
+            if (domain.getStatus() != DomainStatus.AVAILABLE) {
+                return ResponseUtils.conflictError(
+                        "Cannot create project when domain status is " + domain.getStatus() + ".", mapper);
+            }
+
+            // Uniqueness check: project name must be unique within the same Domain
+            if (projectNameExistsInDomain(domainIdentifier, reqBody.getName())) {
+                return ResponseUtils.conflictError(
+                        "A project with name '" + reqBody.getName() + "' already exists in this domain.", mapper);
+            }
+
+            String now = Instant.now().toString();
+            String domainUnitId = (reqBody.getDomainUnitId() != null && !reqBody.getDomainUnitId().isBlank())
+                    ? reqBody.getDomainUnitId()
+                    : domain.getRootDomainUnitId();
+
             Project project = Project.builder()
-                .id(IdUtils.generateProjectId())
-                .domainIdentifier(domainIdentifier)
-                .name(reqBody.getName())
-                .description(reqBody.getDescription())
-                .status(ProjectStatus.ACTIVE)
-                .build();
-            
+                    .id(IdUtils.generateProjectId())
+                    .domainId(domainIdentifier)
+                    .domainUnitId(domainUnitId)
+                    .name(reqBody.getName())
+                    .description(reqBody.getDescription())
+                    .glossaryTerms(reqBody.getGlossaryTerms())
+                    .projectProfileId(reqBody.getProjectProfileId())
+                    .projectStatus(ProjectStatus.ACTIVE)
+                    .createdAt(now)
+                    .createdBy("SYSTEM")
+                    .lastUpdatedAt(now)
+                    .build();
+
             projectTable.putItem(project);
-            
-            return new APIGatewayProxyResponseEvent()
-                    .withStatusCode(201)
-                    .withBody(mapper.writeValueAsString(project));
-        } catch (Exception e) { 
-            return new APIGatewayProxyResponseEvent()
-                    .withStatusCode(500)
-                    .withBody("Error creating project: " + e.getMessage()); 
+
+            return ResponseUtils.json(201, project, mapper);
+        } catch (Exception e) {
+            return ResponseUtils.internalError("Error creating project: " + e.getMessage(), mapper);
         }
+    }
+
+    private boolean projectNameExistsInDomain(String domainId, String name) {
+        QueryEnhancedRequest queryReq = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(domainId).build()))
+                .filterExpression(Expression.builder()
+                        .expression("#n = :nameVal")
+                        .expressionNames(Map.of("#n", "name"))
+                        .expressionValues(Map.of(":nameVal", AttributeValue.builder().s(name).build()))
+                        .build())
+                .build();
+
+        var pages = projectTable.index(Constants.GSI_BY_DOMAIN).query(queryReq);
+        for (var page : pages) {
+            if (!page.items().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

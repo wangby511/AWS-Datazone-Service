@@ -1,23 +1,25 @@
 package com.example.handler.api.domain;
 
-import com.example.handler.api.RouteHandler;
-import com.example.model.Domain;
-import com.example.constant.Constants;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.example.constant.Constants;
+import com.example.handler.api.RouteHandler;
+import com.example.model.Domain;
+import com.example.utils.ResponseUtils;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 import software.amazon.awssdk.enhanced.dynamodb.Key;
+
 import java.util.Map;
 
 public class GetDomain implements RouteHandler {
-    
-    private final DynamoDbTable<Domain> domainTable; 
+
+    private final DynamoDbTable<Domain> domainTable;
     private final ObjectMapper mapper;
 
-    public GetDomain(DynamoDbTable<Domain> domainTable, ObjectMapper mapper) { 
-        this.domainTable = domainTable; 
-        this.mapper = mapper; 
+    public GetDomain(DynamoDbTable<Domain> domainTable, ObjectMapper mapper) {
+        this.domainTable = domainTable;
+        this.mapper = mapper;
     }
 
     @Override
@@ -31,32 +33,22 @@ public class GetDomain implements RouteHandler {
                     identifier = pathParams.get("identifier");
                 }
             }
-            
-            if (identifier == null) {
-                return new APIGatewayProxyResponseEvent()
-                        .withStatusCode(400)
-                        .withBody("Missing identifier.");
+
+            if (identifier == null || identifier.isBlank()) {
+                return ResponseUtils.validationError("Missing identifier.", mapper);
             }
             if (!identifier.matches(Constants.DOMAIN_ID_RULE_REFERENCE)) {
-                return new APIGatewayProxyResponseEvent()
-                        .withStatusCode(400)
-                        .withBody("Invalid identifier format.");
+                return ResponseUtils.validationError("Invalid identifier format.", mapper);
             }
-            
+
             Domain domain = domainTable.getItem(Key.builder().partitionValue(identifier).build());
             if (domain == null) {
-                return new APIGatewayProxyResponseEvent()
-                        .withStatusCode(404)
-                        .withBody("Domain not found.");
+                return ResponseUtils.notFoundError("Domain not found.", mapper);
             }
-            
-            return new APIGatewayProxyResponseEvent()
-                    .withStatusCode(200)
-                    .withBody(mapper.writeValueAsString(domain));
-        } catch (Exception e) { 
-            return new APIGatewayProxyResponseEvent()
-                    .withStatusCode(500)
-                    .withBody("Error retrieving domain: " + e.getMessage()); 
+
+            return ResponseUtils.json(200, domain, mapper);
+        } catch (Exception e) {
+            return ResponseUtils.internalError("Error retrieving domain: " + e.getMessage(), mapper);
         }
     }
 }
