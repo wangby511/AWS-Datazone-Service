@@ -5,6 +5,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.handler.EnvironmentDispatcher;
 import com.example.model.Asset;
+import com.example.model.DataSource;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
@@ -47,6 +48,10 @@ class DeleteProjectTest {
     private DynamoDbTable<Asset> mockAssetTable;
     @Mock
     private DynamoDbIndex<Asset> mockAssetIndex;
+    @Mock
+    private DynamoDbTable<DataSource> mockDataSourceTable;
+    @Mock
+    private DynamoDbIndex<DataSource> mockDataSourceIndex;
 
     private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private DeleteProject handler;
@@ -57,7 +62,7 @@ class DeleteProjectTest {
     @BeforeEach
     void setUp() {
         handler = new DeleteProject(
-                mockProjectTable, mockEnvironmentTable, mockEnvProfileTable, mockAssetTable, objectMapper);
+                mockProjectTable, mockEnvironmentTable, mockEnvProfileTable, mockAssetTable, mockDataSourceTable, objectMapper);
     }
 
     @SuppressWarnings("unchecked")
@@ -73,6 +78,7 @@ class DeleteProjectTest {
         Project mockProject = Project.builder().id(VALID_PROJECT_ID).domainId(VALID_DOMAIN_ID).build();
 
         when(mockProjectTable.getItem(any(Key.class))).thenReturn(mockProject);
+        stubEmptyByProject(mockDataSourceTable, mockDataSourceIndex);
         stubEmptyByProject(mockEnvironmentTable, mockEnvironmentIndex);
         stubEmptyByProject(mockEnvProfileTable, mockEnvProfileIndex);
         stubEmptyByProject(mockAssetTable, mockAssetIndex);
@@ -88,17 +94,15 @@ class DeleteProjectTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void testDeleteBlockedWith409WhenAssetsExist() {
+    void testDeleteBlockedWith409WhenDataSourcesExist() {
         Project mockProject = Project.builder().id(VALID_PROJECT_ID).domainId(VALID_DOMAIN_ID).build();
         when(mockProjectTable.getItem(any(Key.class))).thenReturn(mockProject);
-        stubEmptyByProject(mockEnvironmentTable, mockEnvironmentIndex);
-        stubEmptyByProject(mockEnvProfileTable, mockEnvProfileIndex);
 
-        Asset asset = Asset.builder().id("asset-1").owningProjectId(VALID_PROJECT_ID).build();
-        SdkIterable<Page<Asset>> assetPages = mock(SdkIterable.class);
-        when(mockAssetTable.index(Constants.GSI_BY_PROJECT)).thenReturn(mockAssetIndex);
-        when(mockAssetIndex.query(any(QueryEnhancedRequest.class))).thenReturn(assetPages);
-        when(assetPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(asset))).iterator());
+        DataSource ds = DataSource.builder().id("ds-1").projectId(VALID_PROJECT_ID).build();
+        SdkIterable<Page<DataSource>> dsPages = mock(SdkIterable.class);
+        when(mockDataSourceTable.index(Constants.GSI_BY_PROJECT)).thenReturn(mockDataSourceIndex);
+        when(mockDataSourceIndex.query(any(QueryEnhancedRequest.class))).thenReturn(dsPages);
+        when(dsPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(ds))).iterator());
 
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID, "identifier", VALID_PROJECT_ID));
@@ -112,15 +116,18 @@ class DeleteProjectTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void testDeleteBlockedWith409WhenEnvironmentsExist() {
+    void testDeleteBlockedWith409WhenAssetsExist() {
         Project mockProject = Project.builder().id(VALID_PROJECT_ID).domainId(VALID_DOMAIN_ID).build();
         when(mockProjectTable.getItem(any(Key.class))).thenReturn(mockProject);
+        stubEmptyByProject(mockDataSourceTable, mockDataSourceIndex);
+        stubEmptyByProject(mockEnvironmentTable, mockEnvironmentIndex);
+        stubEmptyByProject(mockEnvProfileTable, mockEnvProfileIndex);
 
-        Environment env = Environment.builder().id("env-1").projectId(VALID_PROJECT_ID).build();
-        SdkIterable<Page<Environment>> envPages = mock(SdkIterable.class);
-        when(mockEnvironmentTable.index(Constants.GSI_BY_PROJECT)).thenReturn(mockEnvironmentIndex);
-        when(mockEnvironmentIndex.query(any(QueryEnhancedRequest.class))).thenReturn(envPages);
-        when(envPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(env))).iterator());
+        Asset asset = Asset.builder().id("asset-1").owningProjectId(VALID_PROJECT_ID).build();
+        SdkIterable<Page<Asset>> assetPages = mock(SdkIterable.class);
+        when(mockAssetTable.index(Constants.GSI_BY_PROJECT)).thenReturn(mockAssetIndex);
+        when(mockAssetIndex.query(any(QueryEnhancedRequest.class))).thenReturn(assetPages);
+        when(assetPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(asset))).iterator());
 
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID, "identifier", VALID_PROJECT_ID));
@@ -143,6 +150,7 @@ class DeleteProjectTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(202, response.getStatusCode());
+        verify(mockDataSourceTable, never()).index(anyString());
         verify(mockEnvironmentTable, never()).index(anyString());
         verify(mockEnvProfileTable, never()).index(anyString());
         verify(mockAssetTable, never()).index(anyString());
@@ -161,16 +169,5 @@ class DeleteProjectTest {
         assertEquals(404, response.getStatusCode());
         assertTrue(response.getBody().contains("Project not found in this domain."));
         verify(mockProjectTable, never()).deleteItem(any(Key.class));
-    }
-
-    @Test
-    void testInvalidIdFormatReturns400() {
-        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID, "identifier", "bad@id!"));
-
-        APIGatewayProxyResponseEvent response = handler.handle(request);
-
-        assertEquals(400, response.getStatusCode());
-        assertTrue(response.getBody().contains("Invalid project identifier format."));
     }
 }

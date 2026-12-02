@@ -4,6 +4,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.handler.EnvironmentDispatcher;
+import com.example.model.DataSource;
 import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
@@ -49,6 +50,10 @@ class EnvironmentHandlersTest {
     private DynamoDbTable<Project> mockProjectTable;
     @Mock
     private DynamoDbTable<EnvironmentProfile> mockProfileTable;
+    @Mock
+    private DynamoDbTable<DataSource> mockDataSourceTable;
+    @Mock
+    private DynamoDbIndex<DataSource> mockDataSourceEnvIndex;
 
     private final ObjectMapper mapper = EnvironmentDispatcher.createDefaultObjectMapper();
 
@@ -300,11 +305,29 @@ class EnvironmentHandlersTest {
     }
 
     @Test
-    void testDeleteEnvironmentSuccessReturns204() {
-        DeleteEnvironment handler = new DeleteEnvironment(mockEnvTable, mapper);
+    @SuppressWarnings("unchecked")
+    void testDeleteEnvironmentBlockedWhenDataSourcesExistAndSucceedsWhenEmpty() {
+        DeleteEnvironment handler = new DeleteEnvironment(mockEnvTable, mockDataSourceTable, mapper);
 
         when(mockEnvTable.getItem(any(Key.class)))
                 .thenReturn(Environment.builder().id(ENV_ID).domainId(DOMAIN_ID).build());
+        when(mockDataSourceTable.index(Constants.GSI_BY_ENVIRONMENT)).thenReturn(mockDataSourceEnvIndex);
+
+        // Blocked by DataSource -> 409
+        SdkIterable<Page<DataSource>> nonEmpty = mock(SdkIterable.class);
+        when(mockDataSourceEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(nonEmpty);
+        when(nonEmpty.iterator()).thenReturn(Collections.singletonList(
+                Page.create(List.of(DataSource.builder().id("ds-1").environmentId(ENV_ID).build()))).iterator());
+
+        APIGatewayProxyResponseEvent blocked = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", ENV_ID)));
+        assertEquals(409, blocked.getStatusCode());
+        verify(mockEnvTable, never()).deleteItem(any(Key.class));
+
+        // No DataSources -> 204
+        SdkIterable<Page<DataSource>> empty = mock(SdkIterable.class);
+        when(mockDataSourceEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(empty);
+        when(empty.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<DataSource>emptyList())).iterator());
 
         APIGatewayProxyResponseEvent resp = handler.handle(new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", ENV_ID)));

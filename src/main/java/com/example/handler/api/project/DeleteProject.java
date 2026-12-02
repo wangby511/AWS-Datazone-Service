@@ -5,6 +5,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.DataSource;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
@@ -23,6 +24,7 @@ public class DeleteProject implements RouteHandler {
     private final DynamoDbTable<Environment> environmentTable;
     private final DynamoDbTable<EnvironmentProfile> envProfileTable;
     private final DynamoDbTable<Asset> assetTable;
+    private final DynamoDbTable<DataSource> dataSourceTable;
     private final ObjectMapper mapper;
 
     public DeleteProject(
@@ -30,11 +32,13 @@ public class DeleteProject implements RouteHandler {
             DynamoDbTable<Environment> environmentTable,
             DynamoDbTable<EnvironmentProfile> envProfileTable,
             DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<DataSource> dataSourceTable,
             ObjectMapper mapper) {
         this.projectTable = projectTable;
         this.environmentTable = environmentTable;
         this.envProfileTable = envProfileTable;
         this.assetTable = assetTable;
+        this.dataSourceTable = dataSourceTable;
         this.mapper = mapper;
     }
 
@@ -78,6 +82,13 @@ public class DeleteProject implements RouteHandler {
                         .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(identifier).build()))
                         .limit(1)
                         .build();
+
+                var dsPages = dataSourceTable.index(Constants.GSI_BY_PROJECT).query(byProject).iterator();
+                if (dsPages.hasNext() && !dsPages.next().items().isEmpty()) {
+                    return ResponseUtils.conflictError(
+                            "Project cannot be deleted while data sources still exist. Delete data sources first or pass skipDeletionCheck=true.",
+                            mapper);
+                }
 
                 var envPages = environmentTable.index(Constants.GSI_BY_PROJECT).query(byProject).iterator();
                 if (envPages.hasNext() && !envPages.next().items().isEmpty()) {

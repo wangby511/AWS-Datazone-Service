@@ -4,7 +4,9 @@ public class Constants {
     public static final String GSI_BY_DOMAIN = "by-domain";
     public static final String GSI_BY_PROJECT = "by-project";
     public static final String GSI_BY_PROFILE = "by-profile";
+    public static final String GSI_BY_ENVIRONMENT = "by-environment";
     public static final String GSI_BY_EXTERNAL_ID = "by-external-id";
+    public static final String GSI_BY_DATA_SOURCE = "by-data-source";
 
     public static final String IAM_ROLE_ARN_REGEX = "^arn:aws[^:]*:iam::\\d{12}:(role|role/service-role)/[\\w+=,.@-]*$";
     public static final String AWS_ACCOUNT_ID_REGEX = "^\\d{12}$";
@@ -24,6 +26,11 @@ public class Constants {
     public static final String ASSET_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int ASSET_ID_LENGTH = 36;
     public static final int LISTING_ID_LENGTH = 36;
+    public static final String DATA_SOURCE_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final int DATA_SOURCE_ID_LENGTH = 36;
+    public static final String DATA_SOURCE_RUN_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final int DATA_SOURCE_RUN_ID_LENGTH = 36;
+    public static final String CONNECTION_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final String POSITIVE_INTEGER_REGEX = "^[1-9]\\d*$";
 
     public static final String ASSET_REVISION_LATEST = "LATEST";

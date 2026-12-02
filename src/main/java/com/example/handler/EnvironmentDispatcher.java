@@ -6,11 +6,14 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.handler.api.RouteHandler;
 import com.example.handler.api.asset.*;
+import com.example.handler.api.datasource.*;
 import com.example.handler.api.domain.*;
 import com.example.handler.api.environment.*;
 import com.example.handler.api.environmentprofile.*;
 import com.example.handler.api.project.*;
 import com.example.model.Asset;
+import com.example.model.DataSource;
+import com.example.model.DataSourceRun;
 import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
@@ -47,8 +50,12 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 System.getenv("ENV_TABLE_NAME"), TableSchema.fromBean(Environment.class));
         DynamoDbTable<Asset> assetTable = enhancedClient.table(
                 System.getenv("ASSET_TABLE_NAME"), TableSchema.fromBean(Asset.class));
+        DynamoDbTable<DataSource> dataSourceTable = enhancedClient.table(
+                System.getenv("DATA_SOURCE_TABLE_NAME"), TableSchema.fromBean(DataSource.class));
+        DynamoDbTable<DataSourceRun> dataSourceRunTable = enhancedClient.table(
+                System.getenv("DATA_SOURCE_RUN_TABLE_NAME"), TableSchema.fromBean(DataSourceRun.class));
 
-        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable, objectMapper);
+        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable, dataSourceTable, dataSourceRunTable, objectMapper);
     }
 
     public EnvironmentDispatcher(
@@ -57,9 +64,11 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<EnvironmentProfile> envProfileTable,
             DynamoDbTable<Environment> environmentTable,
             DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<DataSourceRun> dataSourceRunTable,
             ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable, objectMapper);
+        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable, dataSourceTable, dataSourceRunTable, objectMapper);
     }
 
     public static ObjectMapper createDefaultObjectMapper() {
@@ -79,6 +88,8 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<EnvironmentProfile> envProfileTable,
             DynamoDbTable<Environment> environmentTable,
             DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<DataSourceRun> dataSourceRunTable,
             ObjectMapper mapper) {
 
         // Domain API (/v2/domains)
@@ -87,7 +98,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}", "GET", new GetDomain(domainTable, mapper));
         register("/v2/domains/{domainIdentifier}", "PUT", new UpdateDomain(domainTable, mapper));
         register("/v2/domains/{domainIdentifier}", "DELETE",
-                new DeleteDomain(domainTable, projTable, envProfileTable, environmentTable, assetTable, mapper));
+                new DeleteDomain(domainTable, projTable, envProfileTable, environmentTable, assetTable, dataSourceTable, dataSourceRunTable, mapper));
 
         // Project API (/v2/domains/{domainIdentifier}/projects)
         register("/v2/domains/{domainIdentifier}/projects", "POST", new CreateProject(projTable, domainTable, mapper));
@@ -95,7 +106,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "GET", new GetProject(projTable, mapper));
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "PATCH", new UpdateProject(projTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "DELETE",
-                new DeleteProject(projTable, environmentTable, envProfileTable, assetTable, mapper));
+                new DeleteProject(projTable, environmentTable, envProfileTable, assetTable, dataSourceTable, mapper));
 
         // EnvironmentProfile API (/v2/domains/{domainIdentifier}/environment-profiles)
         register("/v2/domains/{domainIdentifier}/environment-profiles", "POST",
@@ -119,7 +130,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}/environments/{identifier}", "PATCH",
                 new UpdateEnvironment(environmentTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments/{identifier}", "DELETE",
-                new DeleteEnvironment(environmentTable, mapper));
+                new DeleteEnvironment(environmentTable, dataSourceTable, mapper));
 
         // Asset, Listing & Search API
         register("/v2/domains/{domainIdentifier}/assets", "POST",
@@ -134,6 +145,24 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 new CreateListingChangeSet(assetTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/search", "POST",
                 new SearchAssets(assetTable, domainTable, mapper));
+
+        // DataSource & DataSourceRun API
+        register("/v2/domains/{domainIdentifier}/data-sources", "POST",
+                new CreateDataSource(dataSourceTable, domainTable, projTable, environmentTable, mapper));
+        register("/v2/domains/{domainIdentifier}/data-sources", "GET",
+                new ListDataSources(dataSourceTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/data-sources/{identifier}", "GET",
+                new GetDataSource(dataSourceTable, mapper));
+        register("/v2/domains/{domainIdentifier}/data-sources/{identifier}", "PATCH",
+                new UpdateDataSource(dataSourceTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/data-sources/{identifier}", "DELETE",
+                new DeleteDataSource(dataSourceTable, dataSourceRunTable, mapper));
+        register("/v2/domains/{domainIdentifier}/data-sources/{identifier}/runs", "POST",
+                new StartDataSourceRun(dataSourceTable, dataSourceRunTable, assetTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/data-sources/{identifier}/runs", "GET",
+                new ListDataSourceRuns(dataSourceRunTable, dataSourceTable, mapper));
+        register("/v2/domains/{domainIdentifier}/data-source-runs/{identifier}", "GET",
+                new GetDataSourceRun(dataSourceRunTable, mapper));
     }
 
     @Override

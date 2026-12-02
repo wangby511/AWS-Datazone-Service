@@ -51,6 +51,8 @@ public class Asset {
 
     private List<FormOutput> formsOutput;
 
+    private List<FormOutput> readOnlyFormsOutput;
+
     private List<String> glossaryTerms;
 
     private AssetListingDetails listing;

@@ -82,4 +82,45 @@ public class StatusEnums {
         GLOSSARY_TERM,
         DATA_PRODUCT
     }
+
+    /**
+     * DataSource 资源的生命周期状态（对齐 AWS DataZone DataSourceStatus）。
+     */
+    public static enum DataSourceStatus {
+        CREATING,
+        FAILED_CREATION,
+        READY,
+        UPDATING,
+        FAILED_UPDATE,
+        RUNNING,
+        DELETING,
+        FAILED_DELETION
+    }
+
+    /**
+     * DataSource 启用状态（对齐 AWS DataZone EnableSetting）。
+     */
+    public static enum EnableSetting {
+        ENABLED,
+        DISABLED
+    }
+
+    /**
+     * DataSourceRun 执行状态（对齐 AWS DataZone DataSourceRunStatus）。
+     */
+    public static enum DataSourceRunStatus {
+        REQUESTED,
+        RUNNING,
+        SUCCESS,
+        PARTIALLY_SUCCEEDED,
+        FAILED
+    }
+
+    /**
+     * DataSourceRun 触发类型（对齐 AWS DataZone DataSourceRunType）。
+     */
+    public static enum DataSourceRunType {
+        PRIORITIZED,
+        SCHEDULED
+    }
 }

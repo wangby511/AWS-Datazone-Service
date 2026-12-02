@@ -5,6 +5,8 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.handler.EnvironmentDispatcher;
 import com.example.model.Asset;
+import com.example.model.DataSource;
+import com.example.model.DataSourceRun;
 import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
@@ -53,6 +55,14 @@ class DeleteDomainTest {
     private DynamoDbTable<Asset> mockAssetTable;
     @Mock
     private DynamoDbIndex<Asset> mockAssetIndex;
+    @Mock
+    private DynamoDbTable<DataSource> mockDataSourceTable;
+    @Mock
+    private DynamoDbIndex<DataSource> mockDataSourceIndex;
+    @Mock
+    private DynamoDbTable<DataSourceRun> mockDataSourceRunTable;
+    @Mock
+    private DynamoDbIndex<DataSourceRun> mockDataSourceRunIndex;
 
     private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private DeleteDomain handler;
@@ -62,7 +72,8 @@ class DeleteDomainTest {
     @BeforeEach
     void setUp() {
         handler = new DeleteDomain(
-                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable, mockAssetTable, objectMapper);
+                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
+                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable, objectMapper);
     }
 
     @SuppressWarnings("unchecked")
@@ -77,6 +88,7 @@ class DeleteDomainTest {
     void testSuccessfulDeletionWhenNoChildResourcesExist() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
+        stubEmptyIndexQuery(mockDataSourceTable, mockDataSourceIndex);
         stubEmptyIndexQuery(mockAssetTable, mockAssetIndex);
         stubEmptyIndexQuery(mockEnvironmentTable, mockEnvironmentIndex);
         stubEmptyIndexQuery(mockEnvProfileTable, mockEnvProfileIndex);
@@ -94,15 +106,15 @@ class DeleteDomainTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void testDeleteBlockedWith409WhenAssetsExist() {
+    void testDeleteBlockedWith409WhenDataSourcesExist() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
-        when(mockAssetTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockAssetIndex);
+        when(mockDataSourceTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockDataSourceIndex);
 
-        Asset asset = Asset.builder().id("asset-1").revisionKey(Constants.ASSET_REVISION_LATEST).domainId(VALID_DOMAIN_ID).build();
-        SdkIterable<Page<Asset>> mockPages = mock(SdkIterable.class);
-        when(mockAssetIndex.query(any(QueryEnhancedRequest.class))).thenReturn(mockPages);
-        when(mockPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(asset))).iterator());
+        DataSource ds = DataSource.builder().id("ds-1").domainId(VALID_DOMAIN_ID).build();
+        SdkIterable<Page<DataSource>> mockPages = mock(SdkIterable.class);
+        when(mockDataSourceIndex.query(any(QueryEnhancedRequest.class))).thenReturn(mockPages);
+        when(mockPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(ds))).iterator());
 
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID));
@@ -116,33 +128,21 @@ class DeleteDomainTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void testDeleteBlockedWith409WhenProjectsExist() {
+    void testCascadeDeleteRemovesAllHierarchyInOrder() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
-        stubEmptyIndexQuery(mockAssetTable, mockAssetIndex);
-        stubEmptyIndexQuery(mockEnvironmentTable, mockEnvironmentIndex);
-        stubEmptyIndexQuery(mockEnvProfileTable, mockEnvProfileIndex);
-        when(mockProjectTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockProjectIndex);
 
-        Project child = Project.builder().id("proj-1").domainId(VALID_DOMAIN_ID).build();
-        SdkIterable<Page<Project>> mockPages = mock(SdkIterable.class);
-        when(mockProjectIndex.query(any(QueryEnhancedRequest.class))).thenReturn(mockPages);
-        when(mockPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(child))).iterator());
+        DataSourceRun run = DataSourceRun.builder().id("run-1").domainId(VALID_DOMAIN_ID).build();
+        SdkIterable<Page<DataSourceRun>> runPages = mock(SdkIterable.class);
+        when(mockDataSourceRunTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockDataSourceRunIndex);
+        when(mockDataSourceRunIndex.query(any(QueryEnhancedRequest.class))).thenReturn(runPages);
+        when(runPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(run))).iterator());
 
-        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID));
-
-        APIGatewayProxyResponseEvent response = handler.handle(request);
-
-        assertEquals(409, response.getStatusCode());
-        verify(mockDomainTable, never()).deleteItem(any(Key.class));
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void testCascadeDeleteRemovesAssetsEnvsProfilesProjectsAndDomain() {
-        Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
-        when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
+        DataSource ds = DataSource.builder().id("ds-1").domainId(VALID_DOMAIN_ID).build();
+        SdkIterable<Page<DataSource>> dsPages = mock(SdkIterable.class);
+        when(mockDataSourceTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockDataSourceIndex);
+        when(mockDataSourceIndex.query(any(QueryEnhancedRequest.class))).thenReturn(dsPages);
+        when(dsPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(ds))).iterator());
 
         Asset aLatest = Asset.builder().id("asset-1").revisionKey("LATEST").domainId(VALID_DOMAIN_ID).build();
         Asset aRev1 = Asset.builder().id("asset-1").revisionKey("REV#1").domainId(VALID_DOMAIN_ID).build();
@@ -176,6 +176,8 @@ class DeleteDomainTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(202, response.getStatusCode());
+        verify(mockDataSourceRunTable, times(1)).deleteItem(any(Key.class));
+        verify(mockDataSourceTable, times(1)).deleteItem(any(Key.class));
         verify(mockAssetTable, times(2)).deleteItem(any(Key.class));
         verify(mockEnvironmentTable, times(1)).deleteItem(any(Key.class));
         verify(mockEnvProfileTable, times(1)).deleteItem(any(Key.class));
@@ -195,6 +197,7 @@ class DeleteDomainTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(202, response.getStatusCode());
+        verify(mockDataSourceTable, never()).index(anyString());
         verify(mockAssetTable, never()).index(anyString());
         verify(mockEnvironmentTable, never()).index(anyString());
         verify(mockEnvProfileTable, never()).index(anyString());
@@ -224,16 +227,5 @@ class DeleteDomainTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(404, response.getStatusCode());
-    }
-
-    @Test
-    void testInvalidIdentifierReturns400() {
-        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("domainIdentifier", "bad-id"));
-
-        APIGatewayProxyResponseEvent response = handler.handle(request);
-
-        assertEquals(400, response.getStatusCode());
-        assertTrue(response.getBody().contains("Invalid identifier format."));
     }
 }

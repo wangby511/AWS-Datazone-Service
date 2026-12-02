@@ -40,6 +40,14 @@ public class IdUtils {
         return generateRandomId(Constants.LISTING_ID_LENGTH);
     }
 
+    public static String generateDataSourceId() {
+        return generateRandomId(Constants.DATA_SOURCE_ID_LENGTH);
+    }
+
+    public static String generateDataSourceRunId() {
+        return generateRandomId(Constants.DATA_SOURCE_RUN_ID_LENGTH);
+    }
+
     public static String buildAssetRevisionKey(String revision) {
         return Constants.ASSET_REVISION_PREFIX + revision;
     }

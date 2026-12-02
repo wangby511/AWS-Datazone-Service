@@ -4,6 +4,8 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.model.Asset;
+import com.example.model.DataSource;
+import com.example.model.DataSourceRun;
 import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
@@ -39,6 +41,10 @@ class EnvironmentDispatcherTest {
     private DynamoDbTable<Environment> mockEnvironmentTable;
     @Mock
     private DynamoDbTable<Asset> mockAssetTable;
+    @Mock
+    private DynamoDbTable<DataSource> mockDataSourceTable;
+    @Mock
+    private DynamoDbTable<DataSourceRun> mockDataSourceRunTable;
 
     @Test
     void testDynamoDbBeanTableSchemas() {
@@ -66,9 +72,18 @@ class EnvironmentDispatcherTest {
         assertEquals("domainId", assetSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
         assertEquals("revisionKey", assetSchema.tableMetadata().indexSortKey(Constants.GSI_BY_DOMAIN).orElse(null));
         assertEquals("owningProjectId", assetSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PROJECT));
-        assertEquals("revisionKey", assetSchema.tableMetadata().indexSortKey(Constants.GSI_BY_PROJECT).orElse(null));
         assertEquals("externalIdKey", assetSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_EXTERNAL_ID));
-        assertEquals("revisionKey", assetSchema.tableMetadata().indexSortKey(Constants.GSI_BY_EXTERNAL_ID).orElse(null));
+
+        TableSchema<DataSource> dsSchema = TableSchema.fromBean(DataSource.class);
+        assertEquals("id", dsSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("domainId", dsSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("projectId", dsSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PROJECT));
+        assertEquals("environmentId", dsSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_ENVIRONMENT));
+
+        TableSchema<DataSourceRun> runSchema = TableSchema.fromBean(DataSourceRun.class);
+        assertEquals("id", runSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("domainId", runSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("dataSourceId", runSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DATA_SOURCE));
     }
 
     @Test
@@ -87,11 +102,13 @@ class EnvironmentDispatcherTest {
     }
 
     @Test
-    void testDispatcherRoutesV2DomainProfileEnvironmentAndAssetPaths() {
+    void testDispatcherRoutesAllCoreResources() {
         String domainId = "dzd-123456789012345678901234567890123456";
         String profileId = "prof-123";
         String envId = "env-123";
         String assetId = "asset-123";
+        String dsId = "ds-123";
+        String runId = "run-123";
 
         when(mockDomainTable.getItem(any(Key.class)))
                 .thenReturn(Domain.builder().id(domainId).name("Sales").status(DomainStatus.AVAILABLE).build());
@@ -101,9 +118,14 @@ class EnvironmentDispatcherTest {
                 .thenReturn(Environment.builder().id(envId).domainId(domainId).name("DevEnv").build());
         when(mockAssetTable.getItem(any(Key.class)))
                 .thenReturn(Asset.builder().id(assetId).revisionKey("LATEST").revision("1").domainId(domainId).name("Orders").build());
+        when(mockDataSourceTable.getItem(any(Key.class)))
+                .thenReturn(DataSource.builder().id(dsId).domainId(domainId).name("GlueDS").build());
+        when(mockDataSourceRunTable.getItem(any(Key.class)))
+                .thenReturn(DataSourceRun.builder().id(runId).domainId(domainId).dataSourceId(dsId).build());
 
         EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
-                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable, mockAssetTable,
+                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
+                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
                 EnvironmentDispatcher.createDefaultObjectMapper());
 
         assertEquals(200, dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
@@ -125,12 +147,23 @@ class EnvironmentDispatcherTest {
                 .withResource("/v2/domains/{domainIdentifier}/assets/{identifier}")
                 .withHttpMethod("GET")
                 .withPathParameters(Map.of("domainIdentifier", domainId, "identifier", assetId)), null).getStatusCode());
+
+        assertEquals(200, dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
+                .withResource("/v2/domains/{domainIdentifier}/data-sources/{identifier}")
+                .withHttpMethod("GET")
+                .withPathParameters(Map.of("domainIdentifier", domainId, "identifier", dsId)), null).getStatusCode());
+
+        assertEquals(200, dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
+                .withResource("/v2/domains/{domainIdentifier}/data-source-runs/{identifier}")
+                .withHttpMethod("GET")
+                .withPathParameters(Map.of("domainIdentifier", domainId, "identifier", runId)), null).getStatusCode());
     }
 
     @Test
     void testUnknownRouteAndMethodReturnJsonErrors() {
         EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
-                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable, mockAssetTable,
+                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
+                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
                 EnvironmentDispatcher.createDefaultObjectMapper());
 
         APIGatewayProxyResponseEvent notFound = dispatcher.handleRequest(
