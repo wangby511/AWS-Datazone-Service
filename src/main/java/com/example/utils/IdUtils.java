@@ -32,6 +32,25 @@ public class IdUtils {
         return generateRandomId(Constants.ENVIRONMENT_ID_LENGTH);
     }
 
+    public static String generateAssetId() {
+        return generateRandomId(Constants.ASSET_ID_LENGTH);
+    }
+
+    public static String generateListingId() {
+        return generateRandomId(Constants.LISTING_ID_LENGTH);
+    }
+
+    public static String buildAssetRevisionKey(String revision) {
+        return Constants.ASSET_REVISION_PREFIX + revision;
+    }
+
+    public static String buildExternalIdKey(String domainId, String externalIdentifier) {
+        if (externalIdentifier == null || externalIdentifier.isBlank()) {
+            return null;
+        }
+        return domainId + "#" + externalIdentifier;
+    }
+
     private static String generateRandomId(int length) {
         StringBuilder sb = new StringBuilder(length);
         for (int i = 0; i < length; i++) {

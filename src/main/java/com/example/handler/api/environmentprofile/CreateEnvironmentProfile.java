@@ -5,6 +5,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.dto.CreateEnvironmentProfileRequest;
 import com.example.handler.api.RouteHandler;
+import com.example.model.CustomParameter;
 import com.example.model.Domain;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
@@ -22,7 +23,9 @@ import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 public class CreateEnvironmentProfile implements RouteHandler {
 
@@ -131,7 +134,7 @@ public class CreateEnvironmentProfile implements RouteHandler {
                     .description(reqBody.getDescription())
                     .awsAccountId(awsAccountId)
                     .awsAccountRegion(awsAccountRegion)
-                    .userParameters(reqBody.getUserParameters())
+                    .userParameters(normalizeProfileParameters(reqBody.getUserParameters()))
                     .createdAt(now)
                     .createdBy("SYSTEM")
                     .updatedAt(now)
@@ -143,6 +146,24 @@ public class CreateEnvironmentProfile implements RouteHandler {
         } catch (Exception e) {
             return ResponseUtils.internalError("Error creating environment profile: " + e.getMessage(), mapper);
         }
+    }
+
+    private List<CustomParameter> normalizeProfileParameters(List<CustomParameter> params) {
+        if (params == null) {
+            return null;
+        }
+        return params.stream()
+                .map(p -> CustomParameter.builder()
+                        .keyName(p.getKeyName() != null ? p.getKeyName() : p.getName())
+                        .value(p.getValue())
+                        .defaultValue(p.getDefaultValue())
+                        .description(p.getDescription())
+                        .fieldType(p.getFieldType())
+                        .isEditable(p.getIsEditable())
+                        .isOptional(p.getIsOptional())
+                        .isUpdateSupported(p.getIsUpdateSupported())
+                        .build())
+                .collect(Collectors.toList());
     }
 
     private boolean profileNameExistsInDomain(String domainId, String name) {

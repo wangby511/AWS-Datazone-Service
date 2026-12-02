@@ -4,6 +4,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
+import com.example.model.Asset;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
@@ -21,16 +22,19 @@ public class DeleteProject implements RouteHandler {
     private final DynamoDbTable<Project> projectTable;
     private final DynamoDbTable<Environment> environmentTable;
     private final DynamoDbTable<EnvironmentProfile> envProfileTable;
+    private final DynamoDbTable<Asset> assetTable;
     private final ObjectMapper mapper;
 
     public DeleteProject(
             DynamoDbTable<Project> projectTable,
             DynamoDbTable<Environment> environmentTable,
             DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<Asset> assetTable,
             ObjectMapper mapper) {
         this.projectTable = projectTable;
         this.environmentTable = environmentTable;
         this.envProfileTable = envProfileTable;
+        this.assetTable = assetTable;
         this.mapper = mapper;
     }
 
@@ -86,6 +90,20 @@ public class DeleteProject implements RouteHandler {
                 if (profilePages.hasNext() && !profilePages.next().items().isEmpty()) {
                     return ResponseUtils.conflictError(
                             "Project cannot be deleted while environment profiles still exist. Delete environment profiles first or pass skipDeletionCheck=true.",
+                            mapper);
+                }
+
+                QueryEnhancedRequest assetsByProject = QueryEnhancedRequest.builder()
+                        .queryConditional(QueryConditional.keyEqualTo(Key.builder()
+                                .partitionValue(identifier)
+                                .sortValue(Constants.ASSET_REVISION_LATEST)
+                                .build()))
+                        .limit(1)
+                        .build();
+                var assetPages = assetTable.index(Constants.GSI_BY_PROJECT).query(assetsByProject).iterator();
+                if (assetPages.hasNext() && !assetPages.next().items().isEmpty()) {
+                    return ResponseUtils.conflictError(
+                            "Project cannot be deleted while assets still exist. Delete assets first or pass skipDeletionCheck=true.",
                             mapper);
                 }
             }

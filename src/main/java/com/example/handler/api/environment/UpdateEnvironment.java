@@ -107,7 +107,6 @@ public class UpdateEnvironment implements RouteHandler {
                 List<CustomParameter> mapped = reqBody.getUserParameters().stream()
                         .map(p -> CustomParameter.builder()
                                 .name(p.getName())
-                                .keyName(p.getName())
                                 .value(p.getValue())
                                 .build())
                         .collect(Collectors.toList());

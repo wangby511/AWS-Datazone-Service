@@ -1,0 +1,81 @@
+package com.example.handler.api.asset;
+
+import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
+import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.example.constant.Constants;
+import com.example.handler.api.RouteHandler;
+import com.example.model.Asset;
+import com.example.model.StatusEnums.ListingStatus;
+import com.example.utils.ResponseUtils;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.Key;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
+
+import java.util.Map;
+
+public class DeleteAsset implements RouteHandler {
+
+    private final DynamoDbTable<Asset> assetTable;
+    private final ObjectMapper mapper;
+
+    public DeleteAsset(DynamoDbTable<Asset> assetTable, ObjectMapper mapper) {
+        this.assetTable = assetTable;
+        this.mapper = mapper;
+    }
+
+    @Override
+    public APIGatewayProxyResponseEvent handle(APIGatewayProxyRequestEvent request) {
+        try {
+            Map<String, String> pathParams = request.getPathParameters();
+            String domainIdentifier = (pathParams != null) ? pathParams.get("domainIdentifier") : null;
+            String identifier = (pathParams != null) ? pathParams.get("identifier") : null;
+
+            if (domainIdentifier == null || domainIdentifier.isBlank()
+                    || identifier == null || identifier.isBlank()) {
+                return ResponseUtils.validationError("Missing ID parameters.", mapper);
+            }
+            if (!domainIdentifier.matches(Constants.DOMAIN_ID_RULE_REFERENCE)) {
+                return ResponseUtils.validationError("Invalid domainIdentifier format.", mapper);
+            }
+            if (!identifier.matches(Constants.ASSET_ID_REGEX)) {
+                return ResponseUtils.validationError("Invalid asset identifier format.", mapper);
+            }
+
+            Asset latest = assetTable.getItem(Key.builder()
+                    .partitionValue(identifier)
+                    .sortValue(Constants.ASSET_REVISION_LATEST)
+                    .build());
+
+            if (latest == null || !domainIdentifier.equals(latest.getDomainId())) {
+                return ResponseUtils.notFoundError("Asset not found in this domain.", mapper);
+            }
+
+            // Cannot delete an asset that currently has an ACTIVE published listing
+            if (latest.getListing() != null && latest.getListing().getListingStatus() == ListingStatus.ACTIVE) {
+                return ResponseUtils.conflictError(
+                        "Asset cannot be deleted while it has an active published listing. Unpublish the listing first.",
+                        mapper);
+            }
+
+            // Delete LATEST and all immutable REV#* records for this asset ID
+            QueryEnhancedRequest allRevisions = QueryEnhancedRequest.builder()
+                    .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(identifier).build()))
+                    .build();
+
+            for (var page : assetTable.query(allRevisions)) {
+                for (Asset item : page.items()) {
+                    assetTable.deleteItem(Key.builder()
+                            .partitionValue(item.getId())
+                            .sortValue(item.getRevisionKey())
+                            .build());
+                }
+            }
+
+            return ResponseUtils.empty(204);
+        } catch (Exception e) {
+            return ResponseUtils.internalError("Error deleting asset: " + e.getMessage(), mapper);
+        }
+    }
+}

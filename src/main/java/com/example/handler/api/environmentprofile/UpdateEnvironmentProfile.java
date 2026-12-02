@@ -5,6 +5,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.dto.UpdateEnvironmentProfileRequest;
 import com.example.handler.api.RouteHandler;
+import com.example.model.CustomParameter;
 import com.example.model.Domain;
 import com.example.model.EnvironmentProfile;
 import com.example.model.StatusEnums.DomainStatus;
@@ -19,7 +20,9 @@ import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 public class UpdateEnvironmentProfile implements RouteHandler {
 
@@ -107,7 +110,19 @@ public class UpdateEnvironmentProfile implements RouteHandler {
                 existing.setAwsAccountRegion(reqBody.getAwsAccountRegion());
             }
             if (reqBody.getUserParameters() != null) {
-                existing.setUserParameters(reqBody.getUserParameters());
+                List<CustomParameter> normalized = reqBody.getUserParameters().stream()
+                        .map(p -> CustomParameter.builder()
+                                .keyName(p.getKeyName() != null ? p.getKeyName() : p.getName())
+                                .value(p.getValue())
+                                .defaultValue(p.getDefaultValue())
+                                .description(p.getDescription())
+                                .fieldType(p.getFieldType())
+                                .isEditable(p.getIsEditable())
+                                .isOptional(p.getIsOptional())
+                                .isUpdateSupported(p.getIsUpdateSupported())
+                                .build())
+                        .collect(Collectors.toList());
+                existing.setUserParameters(normalized);
             }
             existing.setUpdatedAt(Instant.now().toString());
 

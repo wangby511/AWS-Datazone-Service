@@ -1,7 +1,7 @@
 package com.example.model;
 
 /**
- * 集中管理所有 DataZone 核心资源的生命周期状态枚举。
+ * 集中管理所有 DataZone 核心资源的生命周期状态与操作枚举。
  */
 public class StatusEnums {
 
@@ -46,5 +46,40 @@ public class StatusEnums {
         EXPIRED,
         DELETED,
         INACCESSIBLE
+    }
+
+    /**
+     * Listing 发布状态（对齐 AWS DataZone ListingStatus）。
+     */
+    public static enum ListingStatus {
+        CREATING,
+        ACTIVE,
+        INACTIVE
+    }
+
+    /**
+     * CreateListingChangeSet 的操作类型。
+     */
+    public static enum ChangeAction {
+        PUBLISH,
+        UNPUBLISH
+    }
+
+    /**
+     * CreateListingChangeSet 的实体类型。
+     */
+    public static enum ChangeEntityType {
+        ASSET,
+        DATA_PRODUCT
+    }
+
+    /**
+     * Search API 的搜索范围（对齐 AWS DataZone InventorySearchScope）。
+     */
+    public static enum InventorySearchScope {
+        ASSET,
+        GLOSSARY,
+        GLOSSARY_TERM,
+        DATA_PRODUCT
     }
 }

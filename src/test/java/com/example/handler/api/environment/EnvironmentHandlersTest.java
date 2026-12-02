@@ -102,7 +102,59 @@ class EnvironmentHandlersTest {
         assertEquals("us-west-2", saved.getAwsAccountRegion());
         assertEquals(EnvironmentStatus.ACTIVE, saved.getStatus());
         assertEquals(1, saved.getUserParameters().size());
+        assertEquals("glueDb", saved.getUserParameters().get(0).getName());
+        assertNull(saved.getUserParameters().get(0).getKeyName());
         assertEquals("sales_db", saved.getUserParameters().get(0).getValue());
+        assertFalse(resp.getBody().contains("keyName"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testCreateEnvironmentV2WithConfigurationIdWithoutProfile() {
+        CreateEnvironment handler = new CreateEnvironment(mockEnvTable, mockDomainTable, mockProjectTable, mockProfileTable, mapper);
+
+        when(mockDomainTable.getItem(any(Key.class)))
+                .thenReturn(Domain.builder().id(DOMAIN_ID).domainVersion("V2").status(DomainStatus.AVAILABLE).build());
+        when(mockProjectTable.getItem(any(Key.class)))
+                .thenReturn(Project.builder().id(PROJECT_ID).domainId(DOMAIN_ID).projectStatus(ProjectStatus.ACTIVE).build());
+
+        when(mockEnvTable.index(Constants.GSI_BY_PROJECT)).thenReturn(mockEnvProjectIndex);
+        SdkIterable<Page<Environment>> emptyPages = mock(SdkIterable.class);
+        when(mockEnvProjectIndex.query(any(QueryEnhancedRequest.class))).thenReturn(emptyPages);
+        when(emptyPages.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<Environment>emptyList())).iterator());
+
+        String body = String.format(
+                "{\"name\":\"V2 Env\",\"projectIdentifier\":\"%s\",\"environmentConfigurationId\":\"cfg-datalake-v2\",\"environmentAccountIdentifier\":\"123456789012\",\"environmentAccountRegion\":\"us-east-1\"}",
+                PROJECT_ID);
+
+        APIGatewayProxyResponseEvent resp = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withBody(body));
+
+        assertEquals(201, resp.getStatusCode());
+        verify(mockProfileTable, never()).getItem(any(Key.class));
+        ArgumentCaptor<Environment> captor = ArgumentCaptor.forClass(Environment.class);
+        verify(mockEnvTable).putItem(captor.capture());
+
+        Environment saved = captor.getValue();
+        assertNull(saved.getEnvironmentProfileId());
+        assertEquals("cfg-datalake-v2", saved.getEnvironmentConfigurationId());
+        assertEquals(EnvironmentStatus.ACTIVE, saved.getStatus());
+    }
+
+    @Test
+    void testCreateEnvironmentMissingBothProfileAndConfigReturns400() {
+        CreateEnvironment handler = new CreateEnvironment(mockEnvTable, mockDomainTable, mockProjectTable, mockProfileTable, mapper);
+
+        String body = String.format("{\"name\":\"No Profile Or Config\",\"projectIdentifier\":\"%s\"}", PROJECT_ID);
+
+        APIGatewayProxyResponseEvent resp = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withBody(body));
+
+        assertEquals(400, resp.getStatusCode());
+        assertTrue(resp.getBody().contains("environmentProfileIdentifier or environmentConfigurationId"));
+        verify(mockEnvTable, never()).putItem(any(Environment.class));
     }
 
     @Test

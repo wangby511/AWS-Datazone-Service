@@ -82,10 +82,18 @@ public class CreateEnvironment implements RouteHandler {
             if (!reqBody.getProjectIdentifier().matches(Constants.PROJECT_ID_REGEX)) {
                 return ResponseUtils.validationError("Invalid projectIdentifier format.", mapper);
             }
-            if (reqBody.getEnvironmentProfileIdentifier() == null || reqBody.getEnvironmentProfileIdentifier().isBlank()) {
-                return ResponseUtils.validationError("Missing environmentProfileIdentifier.", mapper);
+
+            boolean hasProfile = reqBody.getEnvironmentProfileIdentifier() != null
+                    && !reqBody.getEnvironmentProfileIdentifier().isBlank();
+            boolean hasConfig = reqBody.getEnvironmentConfigurationId() != null
+                    && !reqBody.getEnvironmentConfigurationId().isBlank();
+
+            // Domain V1 uses environmentProfileIdentifier; Domain V2 allows environmentConfigurationId without a profile.
+            if (!hasProfile && !hasConfig) {
+                return ResponseUtils.validationError(
+                        "Either environmentProfileIdentifier or environmentConfigurationId must be provided.", mapper);
             }
-            if (!reqBody.getEnvironmentProfileIdentifier().matches(Constants.ENVIRONMENT_PROFILE_ID_REGEX)) {
+            if (hasProfile && !reqBody.getEnvironmentProfileIdentifier().matches(Constants.ENVIRONMENT_PROFILE_ID_REGEX)) {
                 return ResponseUtils.validationError("Invalid environmentProfileIdentifier format.", mapper);
             }
             if (reqBody.getEnvironmentAccountIdentifier() != null && !reqBody.getEnvironmentAccountIdentifier().isBlank()
@@ -117,15 +125,18 @@ public class CreateEnvironment implements RouteHandler {
                         "Cannot create environment when project status is " + project.getProjectStatus() + ".", mapper);
             }
 
-            // Cross-resource check 3: EnvironmentProfile must exist in this Domain & belong to the Project
-            EnvironmentProfile profile = envProfileTable.getItem(
-                    Key.builder().partitionValue(reqBody.getEnvironmentProfileIdentifier()).build());
-            if (profile == null || !domainIdentifier.equals(profile.getDomainId())) {
-                return ResponseUtils.notFoundError("Environment profile not found in this domain.", mapper);
-            }
-            if (!reqBody.getProjectIdentifier().equals(profile.getProjectId())) {
-                return ResponseUtils.conflictError(
-                        "Environment profile does not belong to the specified project.", mapper);
+            // Cross-resource check 3 (when profile is provided): EnvironmentProfile must belong to Domain & Project
+            EnvironmentProfile profile = null;
+            if (hasProfile) {
+                profile = envProfileTable.getItem(
+                        Key.builder().partitionValue(reqBody.getEnvironmentProfileIdentifier()).build());
+                if (profile == null || !domainIdentifier.equals(profile.getDomainId())) {
+                    return ResponseUtils.notFoundError("Environment profile not found in this domain.", mapper);
+                }
+                if (!reqBody.getProjectIdentifier().equals(profile.getProjectId())) {
+                    return ResponseUtils.conflictError(
+                            "Environment profile does not belong to the specified project.", mapper);
+                }
             }
 
             // Uniqueness check: environment name unique within the same Project
@@ -135,23 +146,28 @@ public class CreateEnvironment implements RouteHandler {
             }
 
             String now = Instant.now().toString();
-            String awsAccountId = (reqBody.getEnvironmentAccountIdentifier() != null && !reqBody.getEnvironmentAccountIdentifier().isBlank())
-                    ? reqBody.getEnvironmentAccountIdentifier()
-                    : profile.getAwsAccountId();
-            String awsAccountRegion = (reqBody.getEnvironmentAccountRegion() != null && !reqBody.getEnvironmentAccountRegion().isBlank())
-                    ? reqBody.getEnvironmentAccountRegion()
-                    : profile.getAwsAccountRegion();
-            String blueprintId = (reqBody.getEnvironmentBlueprintIdentifier() != null && !reqBody.getEnvironmentBlueprintIdentifier().isBlank())
-                    ? reqBody.getEnvironmentBlueprintIdentifier()
-                    : profile.getEnvironmentBlueprintId();
+            String awsAccountId = firstNonBlank(
+                    reqBody.getEnvironmentAccountIdentifier(),
+                    profile != null ? profile.getAwsAccountId() : null,
+                    IdUtils.resolveDefaultAccountId());
+            String awsAccountRegion = firstNonBlank(
+                    reqBody.getEnvironmentAccountRegion(),
+                    profile != null ? profile.getAwsAccountRegion() : null,
+                    IdUtils.resolveDefaultRegion());
+            String blueprintId = firstNonBlank(
+                    reqBody.getEnvironmentBlueprintIdentifier(),
+                    profile != null ? profile.getEnvironmentBlueprintId() : null,
+                    null);
 
-            List<CustomParameter> mappedParams = mapUserParameters(reqBody.getUserParameters(), profile.getUserParameters());
+            List<CustomParameter> mappedParams = mapUserParameters(
+                    reqBody.getUserParameters(),
+                    profile != null ? profile.getUserParameters() : null);
 
             Environment environment = Environment.builder()
                     .id(IdUtils.generateEnvironmentId())
                     .domainId(domainIdentifier)
                     .projectId(reqBody.getProjectIdentifier())
-                    .environmentProfileId(profile.getId())
+                    .environmentProfileId(profile != null ? profile.getId() : null)
                     .environmentBlueprintId(blueprintId)
                     .environmentConfigurationId(reqBody.getEnvironmentConfigurationId())
                     .environmentConfigurationName(reqBody.getEnvironmentConfigurationName())
@@ -176,17 +192,42 @@ public class CreateEnvironment implements RouteHandler {
         }
     }
 
+    private String firstNonBlank(String first, String second, String fallback) {
+        if (first != null && !first.isBlank()) {
+            return first;
+        }
+        if (second != null && !second.isBlank()) {
+            return second;
+        }
+        return fallback;
+    }
+
+    /**
+     * Maps request or inherited profile parameters into Environment CustomParameter format (uses "name", not "keyName").
+     */
     private List<CustomParameter> mapUserParameters(List<EnvironmentParameter> reqParams, List<CustomParameter> profileParams) {
         if (reqParams != null) {
             return reqParams.stream()
                     .map(p -> CustomParameter.builder()
                             .name(p.getName())
-                            .keyName(p.getName())
                             .value(p.getValue())
                             .build())
                     .collect(Collectors.toList());
         }
-        return profileParams;
+        if (profileParams != null) {
+            return profileParams.stream()
+                    .map(p -> CustomParameter.builder()
+                            .name(p.getName() != null ? p.getName() : p.getKeyName())
+                            .value(p.getValue() != null ? p.getValue() : p.getDefaultValue())
+                            .defaultValue(p.getDefaultValue())
+                            .description(p.getDescription())
+                            .fieldType(p.getFieldType())
+                            .isEditable(p.getIsEditable())
+                            .isOptional(p.getIsOptional())
+                            .build())
+                    .collect(Collectors.toList());
+        }
+        return null;
     }
 
     private boolean environmentNameExistsInProject(String projectId, String name) {

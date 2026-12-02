@@ -5,10 +5,12 @@ import com.amazonaws.services.lambda.runtime.RequestHandler;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.handler.api.RouteHandler;
+import com.example.handler.api.asset.*;
 import com.example.handler.api.domain.*;
 import com.example.handler.api.environment.*;
 import com.example.handler.api.environmentprofile.*;
 import com.example.handler.api.project.*;
+import com.example.model.Asset;
 import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
@@ -43,8 +45,10 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 System.getenv("ENV_PROFILE_TABLE_NAME"), TableSchema.fromBean(EnvironmentProfile.class));
         DynamoDbTable<Environment> environmentTable = enhancedClient.table(
                 System.getenv("ENV_TABLE_NAME"), TableSchema.fromBean(Environment.class));
+        DynamoDbTable<Asset> assetTable = enhancedClient.table(
+                System.getenv("ASSET_TABLE_NAME"), TableSchema.fromBean(Asset.class));
 
-        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, objectMapper);
+        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable, objectMapper);
     }
 
     public EnvironmentDispatcher(
@@ -52,9 +56,10 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<Project> projTable,
             DynamoDbTable<EnvironmentProfile> envProfileTable,
             DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<Asset> assetTable,
             ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, objectMapper);
+        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable, objectMapper);
     }
 
     public static ObjectMapper createDefaultObjectMapper() {
@@ -73,6 +78,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<Project> projTable,
             DynamoDbTable<EnvironmentProfile> envProfileTable,
             DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<Asset> assetTable,
             ObjectMapper mapper) {
 
         // Domain API (/v2/domains)
@@ -81,7 +87,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}", "GET", new GetDomain(domainTable, mapper));
         register("/v2/domains/{domainIdentifier}", "PUT", new UpdateDomain(domainTable, mapper));
         register("/v2/domains/{domainIdentifier}", "DELETE",
-                new DeleteDomain(domainTable, projTable, envProfileTable, environmentTable, mapper));
+                new DeleteDomain(domainTable, projTable, envProfileTable, environmentTable, assetTable, mapper));
 
         // Project API (/v2/domains/{domainIdentifier}/projects)
         register("/v2/domains/{domainIdentifier}/projects", "POST", new CreateProject(projTable, domainTable, mapper));
@@ -89,7 +95,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "GET", new GetProject(projTable, mapper));
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "PATCH", new UpdateProject(projTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "DELETE",
-                new DeleteProject(projTable, environmentTable, envProfileTable, mapper));
+                new DeleteProject(projTable, environmentTable, envProfileTable, assetTable, mapper));
 
         // EnvironmentProfile API (/v2/domains/{domainIdentifier}/environment-profiles)
         register("/v2/domains/{domainIdentifier}/environment-profiles", "POST",
@@ -114,6 +120,20 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 new UpdateEnvironment(environmentTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments/{identifier}", "DELETE",
                 new DeleteEnvironment(environmentTable, mapper));
+
+        // Asset, Listing & Search API
+        register("/v2/domains/{domainIdentifier}/assets", "POST",
+                new CreateAsset(assetTable, domainTable, projTable, mapper));
+        register("/v2/domains/{domainIdentifier}/assets/{identifier}", "GET",
+                new GetAsset(assetTable, mapper));
+        register("/v2/domains/{domainIdentifier}/assets/{identifier}", "DELETE",
+                new DeleteAsset(assetTable, mapper));
+        register("/v2/domains/{domainIdentifier}/assets/{identifier}/revisions", "POST",
+                new CreateAssetRevision(assetTable, domainTable, projTable, mapper));
+        register("/v2/domains/{domainIdentifier}/listings/change-set", "POST",
+                new CreateListingChangeSet(assetTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/search", "POST",
+                new SearchAssets(assetTable, domainTable, mapper));
     }
 
     @Override

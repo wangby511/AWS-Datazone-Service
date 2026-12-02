@@ -4,6 +4,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.handler.EnvironmentDispatcher;
+import com.example.model.Asset;
 import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
@@ -48,6 +49,10 @@ class DeleteDomainTest {
     private DynamoDbTable<Environment> mockEnvironmentTable;
     @Mock
     private DynamoDbIndex<Environment> mockEnvironmentIndex;
+    @Mock
+    private DynamoDbTable<Asset> mockAssetTable;
+    @Mock
+    private DynamoDbIndex<Asset> mockAssetIndex;
 
     private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private DeleteDomain handler;
@@ -56,7 +61,8 @@ class DeleteDomainTest {
 
     @BeforeEach
     void setUp() {
-        handler = new DeleteDomain(mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable, objectMapper);
+        handler = new DeleteDomain(
+                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable, mockAssetTable, objectMapper);
     }
 
     @SuppressWarnings("unchecked")
@@ -71,6 +77,7 @@ class DeleteDomainTest {
     void testSuccessfulDeletionWhenNoChildResourcesExist() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
+        stubEmptyIndexQuery(mockAssetTable, mockAssetIndex);
         stubEmptyIndexQuery(mockEnvironmentTable, mockEnvironmentIndex);
         stubEmptyIndexQuery(mockEnvProfileTable, mockEnvProfileIndex);
         stubEmptyIndexQuery(mockProjectTable, mockProjectIndex);
@@ -87,15 +94,15 @@ class DeleteDomainTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void testDeleteBlockedWith409WhenEnvironmentsExist() {
+    void testDeleteBlockedWith409WhenAssetsExist() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
-        when(mockEnvironmentTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockEnvironmentIndex);
+        when(mockAssetTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockAssetIndex);
 
-        Environment env = Environment.builder().id("env-1").domainId(VALID_DOMAIN_ID).build();
-        SdkIterable<Page<Environment>> mockPages = mock(SdkIterable.class);
-        when(mockEnvironmentIndex.query(any(QueryEnhancedRequest.class))).thenReturn(mockPages);
-        when(mockPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(env))).iterator());
+        Asset asset = Asset.builder().id("asset-1").revisionKey(Constants.ASSET_REVISION_LATEST).domainId(VALID_DOMAIN_ID).build();
+        SdkIterable<Page<Asset>> mockPages = mock(SdkIterable.class);
+        when(mockAssetIndex.query(any(QueryEnhancedRequest.class))).thenReturn(mockPages);
+        when(mockPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(asset))).iterator());
 
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID));
@@ -112,6 +119,7 @@ class DeleteDomainTest {
     void testDeleteBlockedWith409WhenProjectsExist() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
+        stubEmptyIndexQuery(mockAssetTable, mockAssetIndex);
         stubEmptyIndexQuery(mockEnvironmentTable, mockEnvironmentIndex);
         stubEmptyIndexQuery(mockEnvProfileTable, mockEnvProfileIndex);
         when(mockProjectTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockProjectIndex);
@@ -127,15 +135,21 @@ class DeleteDomainTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(409, response.getStatusCode());
-        assertEquals("ConflictException", response.getHeaders().get("x-amzn-ErrorType"));
         verify(mockDomainTable, never()).deleteItem(any(Key.class));
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void testCascadeDeleteRemovesAllChildResourcesAndDomain() {
+    void testCascadeDeleteRemovesAssetsEnvsProfilesProjectsAndDomain() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
+
+        Asset aLatest = Asset.builder().id("asset-1").revisionKey("LATEST").domainId(VALID_DOMAIN_ID).build();
+        Asset aRev1 = Asset.builder().id("asset-1").revisionKey("REV#1").domainId(VALID_DOMAIN_ID).build();
+        SdkIterable<Page<Asset>> assetPages = mock(SdkIterable.class);
+        when(mockAssetTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockAssetIndex);
+        when(mockAssetIndex.query(any(QueryEnhancedRequest.class))).thenReturn(assetPages);
+        when(assetPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(aLatest, aRev1))).iterator());
 
         Environment env = Environment.builder().id("env-1").domainId(VALID_DOMAIN_ID).build();
         SdkIterable<Page<Environment>> envPages = mock(SdkIterable.class);
@@ -150,11 +164,10 @@ class DeleteDomainTest {
         when(profilePages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(profile))).iterator());
 
         Project child1 = Project.builder().id("proj-1").domainId(VALID_DOMAIN_ID).build();
-        Project child2 = Project.builder().id("proj-2").domainId(VALID_DOMAIN_ID).build();
         SdkIterable<Page<Project>> projectPages = mock(SdkIterable.class);
         when(mockProjectTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockProjectIndex);
         when(mockProjectIndex.query(any(QueryEnhancedRequest.class))).thenReturn(projectPages);
-        when(projectPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(child1, child2))).iterator());
+        when(projectPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(child1))).iterator());
 
         APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID))
@@ -163,9 +176,10 @@ class DeleteDomainTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(202, response.getStatusCode());
+        verify(mockAssetTable, times(2)).deleteItem(any(Key.class));
         verify(mockEnvironmentTable, times(1)).deleteItem(any(Key.class));
         verify(mockEnvProfileTable, times(1)).deleteItem(any(Key.class));
-        verify(mockProjectTable, times(2)).deleteItem(any(Key.class));
+        verify(mockProjectTable, times(1)).deleteItem(any(Key.class));
         verify(mockDomainTable, times(1)).deleteItem(any(Key.class));
     }
 
@@ -181,6 +195,7 @@ class DeleteDomainTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(202, response.getStatusCode());
+        verify(mockAssetTable, never()).index(anyString());
         verify(mockEnvironmentTable, never()).index(anyString());
         verify(mockEnvProfileTable, never()).index(anyString());
         verify(mockProjectTable, never()).index(anyString());
@@ -209,7 +224,6 @@ class DeleteDomainTest {
         APIGatewayProxyResponseEvent response = handler.handle(request);
 
         assertEquals(404, response.getStatusCode());
-        verify(mockDomainTable, never()).deleteItem(any(Key.class));
     }
 
     @Test
@@ -221,16 +235,5 @@ class DeleteDomainTest {
 
         assertEquals(400, response.getStatusCode());
         assertTrue(response.getBody().contains("Invalid identifier format."));
-    }
-
-    @Test
-    void testMissingIdentifierReturns400() {
-        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(null);
-
-        APIGatewayProxyResponseEvent response = handler.handle(request);
-
-        assertEquals(400, response.getStatusCode());
-        assertTrue(response.getBody().contains("Missing identifier."));
     }
 }

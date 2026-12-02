@@ -4,6 +4,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
+import com.example.model.Asset;
 import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
@@ -24,6 +25,7 @@ public class DeleteDomain implements RouteHandler {
     private final DynamoDbTable<Project> projectTable;
     private final DynamoDbTable<EnvironmentProfile> envProfileTable;
     private final DynamoDbTable<Environment> environmentTable;
+    private final DynamoDbTable<Asset> assetTable;
     private final ObjectMapper mapper;
 
     public DeleteDomain(
@@ -31,11 +33,13 @@ public class DeleteDomain implements RouteHandler {
             DynamoDbTable<Project> projectTable,
             DynamoDbTable<EnvironmentProfile> envProfileTable,
             DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<Asset> assetTable,
             ObjectMapper mapper) {
         this.domainTable = domainTable;
         this.projectTable = projectTable;
         this.envProfileTable = envProfileTable;
         this.environmentTable = environmentTable;
+        this.assetTable = assetTable;
         this.mapper = mapper;
     }
 
@@ -82,7 +86,15 @@ public class DeleteDomain implements RouteHandler {
                     QueryEnhancedRequest allInDomain = QueryEnhancedRequest.builder()
                             .queryConditional(byDomain)
                             .build();
-                    // Delete in dependency order: Environments -> EnvironmentProfiles -> Projects -> Domain
+                    // Delete in dependency order: Assets (all revisions) -> Environments -> EnvironmentProfiles -> Projects -> Domain
+                    for (var page : assetTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (Asset asset : page.items()) {
+                            assetTable.deleteItem(Key.builder()
+                                    .partitionValue(asset.getId())
+                                    .sortValue(asset.getRevisionKey())
+                                    .build());
+                        }
+                    }
                     for (var page : environmentTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
                         for (Environment env : page.items()) {
                             environmentTable.deleteItem(Key.builder().partitionValue(env.getId()).build());
@@ -104,6 +116,20 @@ public class DeleteDomain implements RouteHandler {
                             .limit(1)
                             .build();
 
+                    QueryEnhancedRequest checkOneAsset = QueryEnhancedRequest.builder()
+                            .queryConditional(QueryConditional.keyEqualTo(Key.builder()
+                                    .partitionValue(identifier)
+                                    .sortValue(Constants.ASSET_REVISION_LATEST)
+                                    .build()))
+                            .limit(1)
+                            .build();
+
+                    var assetIter = assetTable.index(Constants.GSI_BY_DOMAIN).query(checkOneAsset).iterator();
+                    if (assetIter.hasNext() && !assetIter.next().items().isEmpty()) {
+                        return ResponseUtils.conflictError(
+                                "Domain cannot be deleted while assets still exist. Delete child resources first or pass skipDeletionCheck=true / cascadeDelete=true.",
+                                mapper);
+                    }
                     var envIter = environmentTable.index(Constants.GSI_BY_DOMAIN).query(checkOne).iterator();
                     if (envIter.hasNext() && !envIter.next().items().isEmpty()) {
                         return ResponseUtils.conflictError(
