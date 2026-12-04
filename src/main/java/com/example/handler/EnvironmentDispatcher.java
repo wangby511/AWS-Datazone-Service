@@ -37,7 +37,7 @@ import java.util.Map;
 
 public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent> {
 
-    private final Map<String, Map<String, RouteHandler>> handlers = new HashMap<>();
+    private final RouteRouter router = new RouteRouter();
     private final ObjectMapper objectMapper;
 
     public EnvironmentDispatcher() {
@@ -100,7 +100,11 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
     }
 
     private void register(String uri, String method, RouteHandler handler) {
-        handlers.computeIfAbsent(uri, k -> new HashMap<>()).put(method, handler);
+        router.register(uri, method, handler);
+    }
+
+    RouteRouter getRouter() {
+        return router;
     }
 
     private void registerHandlers(
@@ -246,17 +250,73 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
 
     @Override
     public APIGatewayProxyResponseEvent handleRequest(APIGatewayProxyRequestEvent request, Context context) {
+        if (request == null) {
+            return ResponseUtils.validationError("Request cannot be null.", objectMapper);
+        }
         String resourcePath = request.getResource();
         String httpMethod = request.getHttpMethod();
-        Map<String, RouteHandler> methodMap = handlers.get(resourcePath);
 
-        if (methodMap != null) {
-            RouteHandler handler = methodMap.get(httpMethod);
-            if (handler != null) {
-                return handler.handle(request);
-            }
-            return ResponseUtils.error(405, "MethodNotAllowedException", "Method Not Allowed: " + httpMethod, objectMapper);
+        // 1. Exact resource template match (backward compatible with explicit API Gateway routes & existing unit tests)
+        Map<String, RouteHandler> exactMethods = router.getExactTemplateHandlers(resourcePath);
+        if (exactMethods != null) {
+            return dispatch(exactMethods, httpMethod, request);
         }
-        return ResponseUtils.notFoundError("Resource Not Found: " + resourcePath, objectMapper);
+
+        // 2. Dynamic path match for API Gateway {proxy+} integration (e.g. /v2/{proxy+})
+        String effectivePath = resolveEffectivePath(request);
+        RouteRouter.RouteMatch match = router.matchPath(effectivePath);
+        if (match != null) {
+            Map<String, String> mergedParams = new HashMap<>();
+            if (request.getPathParameters() != null) {
+                mergedParams.putAll(request.getPathParameters());
+            }
+            mergedParams.putAll(match.getPathParameters());
+            request.setPathParameters(mergedParams);
+            return dispatch(match.getMethodHandlers(), httpMethod, request);
+        }
+
+        String displayPath = (effectivePath != null && !effectivePath.isBlank()) ? effectivePath : resourcePath;
+        return ResponseUtils.notFoundError("Resource Not Found: " + displayPath, objectMapper);
+    }
+
+    private APIGatewayProxyResponseEvent dispatch(
+            Map<String, RouteHandler> methodMap,
+            String httpMethod,
+            APIGatewayProxyRequestEvent request) {
+        RouteHandler handler = (httpMethod != null) ? methodMap.get(httpMethod) : null;
+        if (handler != null) {
+            return handler.handle(request);
+        }
+        return ResponseUtils.error(405, "MethodNotAllowedException", "Method Not Allowed: " + httpMethod, objectMapper);
+    }
+
+    private String resolveEffectivePath(APIGatewayProxyRequestEvent request) {
+        String path = request.getPath();
+        if (path != null && !path.isBlank()) {
+            // Strip stage prefix if present on non-/v2 prefixed gateway events (e.g. "/personal/v2/domains")
+            if (!path.startsWith("/v2/") && !"/v2".equals(path) && request.getRequestContext() != null) {
+                String stage = request.getRequestContext().getStage();
+                if (stage != null && !stage.isBlank()) {
+                    String stagePrefix = "/" + stage + "/";
+                    if (path.startsWith(stagePrefix)) {
+                        path = path.substring(stagePrefix.length() - 1);
+                    }
+                }
+            }
+            return path;
+        }
+
+        // Fallback: reconstruct from API Gateway {proxy+} path parameter if event.path was omitted
+        Map<String, String> pathParams = request.getPathParameters();
+        if (pathParams != null && pathParams.get("proxy") != null) {
+            String proxy = pathParams.get("proxy");
+            String resource = request.getResource();
+            if (resource != null && resource.contains("{proxy+}")) {
+                return resource.replace("{proxy+}", proxy);
+            }
+            return proxy.startsWith("/") ? proxy : "/" + proxy;
+        }
+
+        return request.getResource();
     }
 }

@@ -18,6 +18,7 @@
         <lombok.version>1.18.30</lombok.version>
         <junit.version>5.10.2</junit.version>
         <mockito.version>5.11.0</mockito.version>
+        <smithy.version>1.56.0</smithy.version>
     </properties>
 
     <dependencies>
@@ -84,6 +85,61 @@
 
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.5.0</version>
+                <executions>
+                    <execution>
+                        <id>smithy-build-openapi</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>java</goal>
+                        </goals>
+                        <configuration>
+                            <mainClass>software.amazon.smithy.cli.SmithyCli</mainClass>
+                            <includeProjectDependencies>false</includeProjectDependencies>
+                            <includePluginDependencies>true</includePluginDependencies>
+                            <arguments>
+                                <argument>build</argument>
+                                <argument>--discover</argument>
+                                <argument>--config</argument>
+                                <argument>${project.basedir}/smithy/smithy-build.json</argument>
+                                <argument>--output</argument>
+                                <argument>${project.build.directory}/smithy</argument>
+                                <argument>${project.basedir}/smithy/model</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+                <dependencies>
+                    <dependency>
+                        <groupId>software.amazon.smithy</groupId>
+                        <artifactId>smithy-cli</artifactId>
+                        <version>${smithy.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>software.amazon.smithy</groupId>
+                        <artifactId>smithy-aws-traits</artifactId>
+                        <version>${smithy.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>software.amazon.smithy</groupId>
+                        <artifactId>smithy-aws-apigateway-traits</artifactId>
+                        <version>${smithy.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>software.amazon.smithy</groupId>
+                        <artifactId>smithy-aws-apigateway-openapi</artifactId>
+                        <version>${smithy.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>software.amazon.smithy</groupId>
+                        <artifactId>smithy-openapi</artifactId>
+                        <version>${smithy.version}</version>
+                    </dependency>
+                </dependencies>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>

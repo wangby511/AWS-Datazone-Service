@@ -4,7 +4,7 @@
 [![Build](https://img.shields.io/badge/Build-Maven-blue)](https://maven.apache.org/)
 [![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20DynamoDB-yellow)](https://aws.amazon.com/)
 
-这是一个基于 AWS Lambda 和 DynamoDB 构建的后端服务，对照 [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html) 模拟核心资源管理功能。当前完整覆盖**数据生产侧与消费侧闭环**：**Domain → Project → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / Listing / Search → SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant**（共 55 条 `/v2` RESTful 路由，11 张 DynamoDB 表）。
+这是一个基于 AWS Lambda 和 DynamoDB 构建的后端服务，对照 [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html) 模拟核心资源管理功能。当前完整覆盖**数据生产侧与消费侧闭环**：**Domain → Project → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / Listing / Search → SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant**（共 56 条 `/v2` RESTful 路由，11 张 DynamoDB 表）。
 
 ## 📚 目录
 - [架构设计](#-架构设计)
@@ -19,8 +19,9 @@
 
 ## 🏗 架构设计
 
+* **契约层 (Spec-First / Smithy 2.0)**: `smithy/model/*.smithy` 使用 AWS 标准 `restJson1` + `@cors` + `@aws.apigateway#integration` 定义全部 56 条 DataZone API，作为唯一事实来源。执行 `mvn clean package` 时在 `generate-resources` 阶段自动校验模型并生成带 API Gateway 扩展的 OpenAPI 3.0 文件（`target/smithy/openapi/openapi/DataZoneService.openapi.json`），直接供 CDK `SpecRestApi` 消费（Smithy 仅作为 Maven 插件依赖，不会打入 Lambda Fat Jar）。
 * **计算层**: AWS Lambda (Java 17) 接收 API Gateway 代理请求。
-* **分发层**: `EnvironmentDispatcher` 统一分发 55 条 `/v2` 路由，输出 AWS 风格 JSON 响应与 `x-amzn-ErrorType` 错误头。
+* **分发层**: `EnvironmentDispatcher` + Trie 路由器 `RouteRouter` 统一分发 56 条 `/v2` 路由（同时支持 `SpecRestApi` 显式模板路由 O(1) 命中与 `{proxy+}` 动态路径解析），单测强制校验 Smithy 模型与 Java 路由 1-to-1 一致，输出 AWS 风格 JSON 响应与 `x-amzn-ErrorType` 错误头。
 * **存储层** (11 张 DynamoDB 表，Enhanced Client v2):
     * **Domain** (`DOMAIN_TABLE_NAME`): PK `id`
     * **Project** (`PROJ_TABLE_NAME`): PK `id`, GSI `by-domain` (`domainId`)

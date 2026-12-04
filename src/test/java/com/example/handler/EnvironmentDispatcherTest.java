@@ -1,6 +1,7 @@
 package com.example.handler;
 
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
+import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent.ProxyRequestContext;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.model.Asset;
@@ -25,10 +26,20 @@ import software.amazon.awssdk.enhanced.dynamodb.Key;
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
@@ -190,5 +201,227 @@ class EnvironmentDispatcherTest {
                 new APIGatewayProxyRequestEvent().withResource("/v2/domains").withHttpMethod("DELETE"), null);
         assertEquals(405, methodNotAllowed.getStatusCode());
         assertEquals("application/json", methodNotAllowed.getHeaders().get("Content-Type"));
+    }
+
+    @Test
+    void testProxyIntegrationExtractsPathParamsAndMatchesAll56Routes() {
+        String domainId = "dzd-123456789012345678901234567890123456";
+        String projId = "proj-123";
+        String profId = "prof-123";
+        String envId = "env-123";
+        String targetId = "st-123";
+        String assetId = "asset-123";
+        String listingId = "lst-123";
+        String dsId = "ds-123";
+        String runId = "run-123";
+        String reqId = "sr-123";
+        String subId = "sub-123";
+        String grantId = "sg-123";
+
+        EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
+                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
+                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
+                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
+                EnvironmentDispatcher.createDefaultObjectMapper());
+
+        RouteRouter router = dispatcher.getRouter();
+        assertEquals(56, router.getRegisteredRouteCount());
+
+        // Verify every single one of the 56 routes resolves dynamically with exact HTTP method & path params
+        record Case(String method, String path, Map<String, String> expectedParams) {}
+        List<Case> allCases = List.of(
+                // Domain (5)
+                new Case("POST", "/v2/domains", Map.of()),
+                new Case("GET", "/v2/domains", Map.of()),
+                new Case("GET", "/v2/domains/" + domainId, Map.of("domainIdentifier", domainId)),
+                new Case("PUT", "/v2/domains/" + domainId, Map.of("domainIdentifier", domainId)),
+                new Case("DELETE", "/v2/domains/" + domainId, Map.of("domainIdentifier", domainId)),
+                // Project (5)
+                new Case("POST", "/v2/domains/" + domainId + "/projects", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/projects", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/projects/" + projId, Map.of("domainIdentifier", domainId, "identifier", projId)),
+                new Case("PATCH", "/v2/domains/" + domainId + "/projects/" + projId, Map.of("domainIdentifier", domainId, "identifier", projId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/projects/" + projId, Map.of("domainIdentifier", domainId, "identifier", projId)),
+                // EnvironmentProfile (5)
+                new Case("POST", "/v2/domains/" + domainId + "/environment-profiles", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/environment-profiles", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/environment-profiles/" + profId, Map.of("domainIdentifier", domainId, "identifier", profId)),
+                new Case("PUT", "/v2/domains/" + domainId + "/environment-profiles/" + profId, Map.of("domainIdentifier", domainId, "identifier", profId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/environment-profiles/" + profId, Map.of("domainIdentifier", domainId, "identifier", profId)),
+                // Environment (5)
+                new Case("POST", "/v2/domains/" + domainId + "/environments", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/environments", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/environments/" + envId, Map.of("domainIdentifier", domainId, "identifier", envId)),
+                new Case("PATCH", "/v2/domains/" + domainId + "/environments/" + envId, Map.of("domainIdentifier", domainId, "identifier", envId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/environments/" + envId, Map.of("domainIdentifier", domainId, "identifier", envId)),
+                // SubscriptionTarget (5)
+                new Case("POST", "/v2/domains/" + domainId + "/environments/" + envId + "/subscription-targets", Map.of("domainIdentifier", domainId, "identifier", envId)),
+                new Case("GET", "/v2/domains/" + domainId + "/environments/" + envId + "/subscription-targets", Map.of("domainIdentifier", domainId, "identifier", envId)),
+                new Case("GET", "/v2/domains/" + domainId + "/environments/" + envId + "/subscription-targets/" + targetId, Map.of("domainIdentifier", domainId, "identifier", envId, "targetIdentifier", targetId)),
+                new Case("PATCH", "/v2/domains/" + domainId + "/environments/" + envId + "/subscription-targets/" + targetId, Map.of("domainIdentifier", domainId, "identifier", envId, "targetIdentifier", targetId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/environments/" + envId + "/subscription-targets/" + targetId, Map.of("domainIdentifier", domainId, "identifier", envId, "targetIdentifier", targetId)),
+                // Asset, Listing & Search (8)
+                new Case("POST", "/v2/domains/" + domainId + "/assets", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/assets/" + assetId, Map.of("domainIdentifier", domainId, "identifier", assetId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/assets/" + assetId, Map.of("domainIdentifier", domainId, "identifier", assetId)),
+                new Case("POST", "/v2/domains/" + domainId + "/assets/" + assetId + "/revisions", Map.of("domainIdentifier", domainId, "identifier", assetId)),
+                new Case("POST", "/v2/domains/" + domainId + "/listings/change-set", Map.of("domainIdentifier", domainId)),
+                new Case("POST", "/v2/domains/" + domainId + "/listings/search", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/listings/" + listingId, Map.of("domainIdentifier", domainId, "identifier", listingId)),
+                new Case("POST", "/v2/domains/" + domainId + "/search", Map.of("domainIdentifier", domainId)),
+                // DataSource & DataSourceRun (8)
+                new Case("POST", "/v2/domains/" + domainId + "/data-sources", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/data-sources", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/data-sources/" + dsId, Map.of("domainIdentifier", domainId, "identifier", dsId)),
+                new Case("PATCH", "/v2/domains/" + domainId + "/data-sources/" + dsId, Map.of("domainIdentifier", domainId, "identifier", dsId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/data-sources/" + dsId, Map.of("domainIdentifier", domainId, "identifier", dsId)),
+                new Case("POST", "/v2/domains/" + domainId + "/data-sources/" + dsId + "/runs", Map.of("domainIdentifier", domainId, "identifier", dsId)),
+                new Case("GET", "/v2/domains/" + domainId + "/data-sources/" + dsId + "/runs", Map.of("domainIdentifier", domainId, "identifier", dsId)),
+                new Case("GET", "/v2/domains/" + domainId + "/data-source-runs/" + runId, Map.of("domainIdentifier", domainId, "identifier", runId)),
+                // SubscriptionRequest (7)
+                new Case("POST", "/v2/domains/" + domainId + "/subscription-requests", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/subscription-requests", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/subscription-requests/" + reqId, Map.of("domainIdentifier", domainId, "identifier", reqId)),
+                new Case("PATCH", "/v2/domains/" + domainId + "/subscription-requests/" + reqId, Map.of("domainIdentifier", domainId, "identifier", reqId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/subscription-requests/" + reqId, Map.of("domainIdentifier", domainId, "identifier", reqId)),
+                new Case("PUT", "/v2/domains/" + domainId + "/subscription-requests/" + reqId + "/accept", Map.of("domainIdentifier", domainId, "identifier", reqId)),
+                new Case("PUT", "/v2/domains/" + domainId + "/subscription-requests/" + reqId + "/reject", Map.of("domainIdentifier", domainId, "identifier", reqId)),
+                // Subscription (3)
+                new Case("GET", "/v2/domains/" + domainId + "/subscriptions", Map.of("domainIdentifier", domainId)),
+                new Case("PUT", "/v2/domains/" + domainId + "/subscriptions/" + subId + "/cancel", Map.of("domainIdentifier", domainId, "identifier", subId)),
+                new Case("PUT", "/v2/domains/" + domainId + "/subscriptions/" + subId + "/revoke", Map.of("domainIdentifier", domainId, "identifier", subId)),
+                // SubscriptionGrant (5)
+                new Case("POST", "/v2/domains/" + domainId + "/subscription-grants", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/subscription-grants", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/subscription-grants/" + grantId, Map.of("domainIdentifier", domainId, "identifier", grantId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/subscription-grants/" + grantId, Map.of("domainIdentifier", domainId, "identifier", grantId)),
+                new Case("PATCH", "/v2/domains/" + domainId + "/subscription-grants/" + grantId + "/status/" + assetId,
+                        Map.of("domainIdentifier", domainId, "identifier", grantId, "assetIdentifier", assetId))
+        );
+        assertEquals(56, allCases.size());
+
+        for (Case c : allCases) {
+            RouteRouter.RouteMatch match = router.matchPath(c.path());
+            assertNotNull(match, "Expected path to match: " + c.path());
+            assertNotNull(match.getMethodHandlers().get(c.method()),
+                    "Expected method " + c.method() + " on " + c.path());
+            assertEquals(c.expectedParams(), match.getPathParameters(),
+                    "Extracted path params mismatch for " + c.path());
+        }
+    }
+
+    @Test
+    void testProxyIntegrationEndToEndDispatchAndStaticPrecedence() {
+        String domainId = "dzd-123456789012345678901234567890123456";
+        String envId = "env-123";
+        String targetId = "st-123";
+        String grantId = "sg-123";
+
+        when(mockDomainTable.getItem(any(Key.class)))
+                .thenReturn(Domain.builder().id(domainId).name("Sales").status(DomainStatus.AVAILABLE).build());
+        when(mockSubTargetTable.getItem(any(Key.class)))
+                .thenReturn(SubscriptionTarget.builder().id(targetId).domainId(domainId).environmentId(envId).build());
+        when(mockSubGrantTable.getItem(any(Key.class)))
+                .thenReturn(SubscriptionGrant.builder().id(grantId).domainId(domainId).build());
+
+        EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
+                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
+                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
+                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
+                EnvironmentDispatcher.createDefaultObjectMapper());
+
+        // 1. Standard /v2/{proxy+} API Gateway event (GET deep nested SubscriptionTarget)
+        APIGatewayProxyResponseEvent targetResp = dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
+                .withResource("/v2/{proxy+}")
+                .withPath("/v2/domains/" + domainId + "/environments/" + envId + "/subscription-targets/" + targetId)
+                .withHttpMethod("GET")
+                .withPathParameters(Map.of("proxy", "domains/" + domainId + "/environments/" + envId + "/subscription-targets/" + targetId)), null);
+        assertEquals(200, targetResp.getStatusCode());
+
+        // 2. Trailing slash & stage-prefixed path still resolve cleanly
+        ProxyRequestContext ctx = new ProxyRequestContext();
+        ctx.setStage("personal");
+        APIGatewayProxyResponseEvent stagedResp = dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
+                .withResource("/v2/{proxy+}")
+                .withPath("/personal/v2/domains/" + domainId + "/")
+                .withHttpMethod("GET")
+                .withRequestContext(ctx), null);
+        assertEquals(200, stagedResp.getStatusCode());
+
+        // 3. Fallback when event.path is omitted (reconstructs from {proxy+} path param)
+        APIGatewayProxyResponseEvent fallbackResp = dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
+                .withResource("/v2/{proxy+}")
+                .withHttpMethod("GET")
+                .withPathParameters(Map.of("proxy", "domains/" + domainId + "/subscription-grants/" + grantId)), null);
+        assertEquals(200, fallbackResp.getStatusCode());
+
+        // 4. Static segment 'change-set' takes precedence over {identifier} -> GET returns 405 (NOT GetListing)
+        APIGatewayProxyResponseEvent staticPrecedence405 = dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
+                .withResource("/v2/{proxy+}")
+                .withPath("/v2/domains/" + domainId + "/listings/change-set")
+                .withHttpMethod("GET"), null);
+        assertEquals(405, staticPrecedence405.getStatusCode());
+        assertEquals("MethodNotAllowedException", staticPrecedence405.getHeaders().get("x-amzn-ErrorType"));
+
+        // 5. Unknown proxy path -> 404; double slash -> 404; RFC 3986 path decoding preserves '+'
+        APIGatewayProxyResponseEvent unknownProxy = dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
+                .withResource("/v2/{proxy+}")
+                .withPath("/v2/domains/" + domainId + "/nonexistent")
+                .withHttpMethod("GET"), null);
+        assertEquals(404, unknownProxy.getStatusCode());
+        assertNull(dispatcher.getRouter().matchPath("/v2//domains"));
+        assertEquals("a+b c", RouteRouter.decodePathSegment("a+b%20c"));
+    }
+
+    @Test
+    void testSmithyGeneratedOpenApiSpecHasExactParityWithDispatcherRoutes() throws Exception {
+        Path openApiPath = Path.of("target/smithy/openapi/openapi/DataZoneService.openapi.json");
+        assertTrue(Files.exists(openApiPath),
+                "Expected Smithy-generated OpenAPI spec at " + openApiPath.toAbsolutePath());
+
+        ObjectMapper mapper = EnvironmentDispatcher.createDefaultObjectMapper();
+        JsonNode root = mapper.readTree(Files.readString(openApiPath));
+        JsonNode pathsNode = root.get("paths");
+        assertNotNull(pathsNode, "OpenAPI spec must contain paths");
+
+        Set<String> smithyRoutes = new TreeSet<>();
+        Iterator<Map.Entry<String, JsonNode>> pathFields = pathsNode.fields();
+        while (pathFields.hasNext()) {
+            Map.Entry<String, JsonNode> pathEntry = pathFields.next();
+            String uri = pathEntry.getKey();
+            JsonNode methodsNode = pathEntry.getValue();
+
+            // Every path must have an auto-generated CORS OPTIONS mock integration from Smithy @cors
+            JsonNode optionsNode = methodsNode.get("options");
+            assertNotNull(optionsNode, "Expected auto-generated CORS OPTIONS method on " + uri);
+            assertEquals("mock", optionsNode.path("x-amazon-apigateway-integration").path("type").asText());
+
+            Iterator<Map.Entry<String, JsonNode>> methodFields = methodsNode.fields();
+            while (methodFields.hasNext()) {
+                Map.Entry<String, JsonNode> methodEntry = methodFields.next();
+                String method = methodEntry.getKey().toUpperCase();
+                if ("OPTIONS".equals(method)) {
+                    continue;
+                }
+                smithyRoutes.add(method + " " + uri);
+
+                // Every API operation must carry Lambda aws_proxy integration with ${AppHandlerArn} placeholder
+                JsonNode integration = methodEntry.getValue().path("x-amazon-apigateway-integration");
+                assertEquals("aws_proxy", integration.path("type").asText(), "Expected aws_proxy on " + method + " " + uri);
+                assertEquals("POST", integration.path("httpMethod").asText());
+                assertTrue(integration.path("uri").path("Fn::Sub").asText().contains("${AppHandlerArn}"),
+                        "Expected Fn::Sub Lambda ARN placeholder on " + method + " " + uri);
+            }
+        }
+
+        EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
+                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
+                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
+                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
+                mapper);
+
+        Set<String> dispatcherRoutes = dispatcher.getRouter().getRegisteredRouteSignatures();
+        assertEquals(dispatcherRoutes, smithyRoutes,
+                "Smithy model operations and EnvironmentDispatcher registered routes must match 1-to-1");
     }
 }
