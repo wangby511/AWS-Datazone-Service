@@ -57,6 +57,11 @@ public class Asset {
 
     private AssetListingDetails listing;
 
+    /**
+     * Internal sparse GSI partition key for O(1) lookup by listingId (GetListing / CreateSubscriptionRequest).
+     */
+    private String listingId;
+
     private String createdAt;
 
     private String createdBy;
@@ -75,7 +80,8 @@ public class Asset {
     @DynamoDbSecondarySortKey(indexNames = {
             Constants.GSI_BY_DOMAIN,
             Constants.GSI_BY_PROJECT,
-            Constants.GSI_BY_EXTERNAL_ID
+            Constants.GSI_BY_EXTERNAL_ID,
+            Constants.GSI_BY_LISTING_ID
     })
     public String getRevisionKey() {
         return revisionKey;
@@ -95,5 +101,11 @@ public class Asset {
     @DynamoDbSecondaryPartitionKey(indexNames = Constants.GSI_BY_EXTERNAL_ID)
     public String getExternalIdKey() {
         return externalIdKey;
+    }
+
+    @JsonIgnore
+    @DynamoDbSecondaryPartitionKey(indexNames = Constants.GSI_BY_LISTING_ID)
+    public String getListingId() {
+        return listingId;
     }
 }

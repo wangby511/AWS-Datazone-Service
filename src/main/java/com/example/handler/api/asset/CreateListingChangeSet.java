@@ -147,6 +147,7 @@ public class CreateListingChangeSet implements RouteHandler {
             }
 
             latest.setListing(updatedListing);
+            latest.setListingId(updatedListing.getListingId());
             assetTable.putItem(latest);
 
             CreateListingChangeSetResponse resp = CreateListingChangeSetResponse.builder()

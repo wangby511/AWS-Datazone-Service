@@ -6,6 +6,8 @@ import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
 import com.example.model.StatusEnums.ListingStatus;
+import com.example.model.StatusEnums.SubscriptionStatus;
+import com.example.model.Subscription;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -18,10 +20,15 @@ import java.util.Map;
 public class DeleteAsset implements RouteHandler {
 
     private final DynamoDbTable<Asset> assetTable;
+    private final DynamoDbTable<Subscription> subscriptionTable;
     private final ObjectMapper mapper;
 
-    public DeleteAsset(DynamoDbTable<Asset> assetTable, ObjectMapper mapper) {
+    public DeleteAsset(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
+        this.subscriptionTable = subscriptionTable;
         this.mapper = mapper;
     }
 
@@ -59,6 +66,17 @@ public class DeleteAsset implements RouteHandler {
                         mapper);
             }
 
+            // Cannot delete an asset if APPROVED subscriptions still exist for its listing (even after unpublishing)
+            String listingId = latest.getListingId();
+            if (listingId == null && latest.getListing() != null) {
+                listingId = latest.getListing().getListingId();
+            }
+            if (listingId != null && hasApprovedSubscription(listingId)) {
+                return ResponseUtils.conflictError(
+                        "Asset cannot be deleted while APPROVED subscriptions still exist. Revoke active subscriptions first.",
+                        mapper);
+            }
+
             // Delete LATEST and all immutable REV#* records for this asset ID
             QueryEnhancedRequest allRevisions = QueryEnhancedRequest.builder()
                     .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(identifier).build()))
@@ -77,5 +95,19 @@ public class DeleteAsset implements RouteHandler {
         } catch (Exception e) {
             return ResponseUtils.internalError("Error deleting asset: " + e.getMessage(), mapper);
         }
+    }
+
+    private boolean hasApprovedSubscription(String listingId) {
+        QueryEnhancedRequest byListing = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(listingId).build()))
+                .build();
+        for (var page : subscriptionTable.index(Constants.GSI_BY_LISTING).query(byListing)) {
+            for (Subscription sub : page.items()) {
+                if (sub.getStatus() == SubscriptionStatus.APPROVED) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }

@@ -9,6 +9,11 @@ import com.example.model.DataSource;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
+import com.example.model.StatusEnums.SubscriptionRequestStatus;
+import com.example.model.StatusEnums.SubscriptionStatus;
+import com.example.model.Subscription;
+import com.example.model.SubscriptionRequest;
+import com.example.model.SubscriptionTarget;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -25,6 +30,9 @@ public class DeleteProject implements RouteHandler {
     private final DynamoDbTable<EnvironmentProfile> envProfileTable;
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<DataSource> dataSourceTable;
+    private final DynamoDbTable<SubscriptionTarget> subscriptionTargetTable;
+    private final DynamoDbTable<Subscription> subscriptionTable;
+    private final DynamoDbTable<SubscriptionRequest> subscriptionRequestTable;
     private final ObjectMapper mapper;
 
     public DeleteProject(
@@ -33,12 +41,18 @@ public class DeleteProject implements RouteHandler {
             DynamoDbTable<EnvironmentProfile> envProfileTable,
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
             ObjectMapper mapper) {
         this.projectTable = projectTable;
         this.environmentTable = environmentTable;
         this.envProfileTable = envProfileTable;
         this.assetTable = assetTable;
         this.dataSourceTable = dataSourceTable;
+        this.subscriptionTargetTable = subscriptionTargetTable;
+        this.subscriptionTable = subscriptionTable;
+        this.subscriptionRequestTable = subscriptionRequestTable;
         this.mapper = mapper;
     }
 
@@ -83,6 +97,29 @@ public class DeleteProject implements RouteHandler {
                         .limit(1)
                         .build();
 
+                QueryEnhancedRequest allByProject = QueryEnhancedRequest.builder()
+                        .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(identifier).build()))
+                        .build();
+
+                if (hasActiveSubscription(identifier, allByProject)) {
+                    return ResponseUtils.conflictError(
+                            "Project cannot be deleted while APPROVED subscriptions still exist. Cancel or revoke active subscriptions first or pass skipDeletionCheck=true.",
+                            mapper);
+                }
+
+                if (hasPendingSubscriptionRequest(identifier, allByProject)) {
+                    return ResponseUtils.conflictError(
+                            "Project cannot be deleted while PENDING subscription requests still exist. Resolve pending requests first or pass skipDeletionCheck=true.",
+                            mapper);
+                }
+
+                var targetPages = subscriptionTargetTable.index(Constants.GSI_BY_PROJECT).query(byProject).iterator();
+                if (targetPages.hasNext() && !targetPages.next().items().isEmpty()) {
+                    return ResponseUtils.conflictError(
+                            "Project cannot be deleted while subscription targets still exist. Delete subscription targets first or pass skipDeletionCheck=true.",
+                            mapper);
+                }
+
                 var dsPages = dataSourceTable.index(Constants.GSI_BY_PROJECT).query(byProject).iterator();
                 if (dsPages.hasNext() && !dsPages.next().items().isEmpty()) {
                     return ResponseUtils.conflictError(
@@ -125,5 +162,41 @@ public class DeleteProject implements RouteHandler {
         } catch (Exception e) {
             return ResponseUtils.internalError("Error deleting project: " + e.getMessage(), mapper);
         }
+    }
+
+    private boolean hasActiveSubscription(String projectId, QueryEnhancedRequest req) {
+        for (var page : subscriptionTable.index(Constants.GSI_BY_OWNING_PROJECT).query(req)) {
+            for (Subscription sub : page.items()) {
+                if (sub.getStatus() == SubscriptionStatus.APPROVED) {
+                    return true;
+                }
+            }
+        }
+        for (var page : subscriptionTable.index(Constants.GSI_BY_APPROVER_PROJECT).query(req)) {
+            for (Subscription sub : page.items()) {
+                if (sub.getStatus() == SubscriptionStatus.APPROVED) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean hasPendingSubscriptionRequest(String projectId, QueryEnhancedRequest req) {
+        for (var page : subscriptionRequestTable.index(Constants.GSI_BY_REQUESTER_PROJECT).query(req)) {
+            for (SubscriptionRequest subReq : page.items()) {
+                if (subReq.getStatus() == SubscriptionRequestStatus.PENDING) {
+                    return true;
+                }
+            }
+        }
+        for (var page : subscriptionRequestTable.index(Constants.GSI_BY_APPROVER_PROJECT).query(req)) {
+            for (SubscriptionRequest subReq : page.items()) {
+                if (subReq.getStatus() == SubscriptionRequestStatus.PENDING) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }

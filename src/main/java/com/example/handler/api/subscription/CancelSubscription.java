@@ -1,0 +1,98 @@
+package com.example.handler.api.subscription;
+
+import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
+import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.example.constant.Constants;
+import com.example.handler.api.RouteHandler;
+import com.example.model.StatusEnums.SubscriptionGrantStatus;
+import com.example.model.StatusEnums.SubscriptionStatus;
+import com.example.model.Subscription;
+import com.example.model.SubscriptionGrant;
+import com.example.model.SubscriptionGrant.SubscribedAsset;
+import com.example.utils.ResponseUtils;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.Key;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
+
+import java.time.Instant;
+import java.util.Map;
+
+public class CancelSubscription implements RouteHandler {
+
+    private final DynamoDbTable<Subscription> subscriptionTable;
+    private final DynamoDbTable<SubscriptionGrant> grantTable;
+    private final ObjectMapper mapper;
+
+    public CancelSubscription(
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionGrant> grantTable,
+            ObjectMapper mapper) {
+        this.subscriptionTable = subscriptionTable;
+        this.grantTable = grantTable;
+        this.mapper = mapper;
+    }
+
+    @Override
+    public APIGatewayProxyResponseEvent handle(APIGatewayProxyRequestEvent request) {
+        try {
+            Map<String, String> pathParams = request.getPathParameters();
+            String domainIdentifier = (pathParams != null) ? pathParams.get("domainIdentifier") : null;
+            String identifier = (pathParams != null) ? pathParams.get("identifier") : null;
+
+            if (domainIdentifier == null || domainIdentifier.isBlank()
+                    || identifier == null || identifier.isBlank()) {
+                return ResponseUtils.validationError("Missing ID parameters.", mapper);
+            }
+            if (!domainIdentifier.matches(Constants.DOMAIN_ID_RULE_REFERENCE)) {
+                return ResponseUtils.validationError("Invalid domainIdentifier format.", mapper);
+            }
+            if (!identifier.matches(Constants.SUBSCRIPTION_ID_REGEX)) {
+                return ResponseUtils.validationError("Invalid subscription identifier format.", mapper);
+            }
+
+            Subscription existing = subscriptionTable.getItem(Key.builder().partitionValue(identifier).build());
+            if (existing == null || !domainIdentifier.equals(existing.getDomainId())) {
+                return ResponseUtils.notFoundError("Subscription not found in this domain.", mapper);
+            }
+            if (existing.getStatus() != SubscriptionStatus.APPROVED) {
+                return ResponseUtils.conflictError(
+                        "Cannot cancel subscription in status " + existing.getStatus() + ".", mapper);
+            }
+
+            String now = Instant.now().toString();
+            existing.setStatus(SubscriptionStatus.CANCELLED);
+            existing.setUpdatedAt(now);
+            existing.setUpdatedBy("SYSTEM");
+
+            subscriptionTable.putItem(existing);
+
+            // Revoke all associated SubscriptionGrants
+            revokeGrantsForSubscription(existing.getId(), now);
+
+            return ResponseUtils.json(200, existing, mapper);
+        } catch (Exception e) {
+            return ResponseUtils.internalError("Error cancelling subscription: " + e.getMessage(), mapper);
+        }
+    }
+
+    private void revokeGrantsForSubscription(String subscriptionId, String now) {
+        QueryEnhancedRequest bySub = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(subscriptionId).build()))
+                .build();
+        for (var page : grantTable.index(Constants.GSI_BY_SUBSCRIPTION).query(bySub)) {
+            for (SubscriptionGrant grant : page.items()) {
+                if (grant.getAssets() != null) {
+                    for (SubscribedAsset asset : grant.getAssets()) {
+                        asset.setStatus(SubscriptionGrantStatus.REVOKED);
+                    }
+                }
+                grant.setStatus(UpdateSubscriptionGrantStatus.computeOverallStatus(grant.getAssets()));
+                grant.setUpdatedAt(now);
+                grant.setUpdatedBy("SYSTEM");
+                grantTable.putItem(grant);
+            }
+        }
+    }
+}

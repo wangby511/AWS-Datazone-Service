@@ -123,4 +123,57 @@ public class StatusEnums {
         PRIORITIZED,
         SCHEDULED
     }
+
+    /**
+     * SubscriptionRequest 审批状态（对齐 AWS DataZone SubscriptionRequestStatus）。
+     */
+    public static enum SubscriptionRequestStatus {
+        PENDING,
+        ACCEPTED,
+        REJECTED
+    }
+
+    /**
+     * Subscription 生效状态（对齐 AWS DataZone SubscriptionStatus）。
+     */
+    public static enum SubscriptionStatus {
+        APPROVED,
+        REVOKED,
+        CANCELLED
+    }
+
+    /**
+     * SubscriptionTarget 授权创建模式。
+     */
+    public static enum SubscriptionGrantCreationMode {
+        AUTOMATIC,
+        MANUAL
+    }
+
+    /**
+     * SubscriptionGrant 中单个资产的授权状态（对齐 AWS DataZone SubscriptionGrantStatus）。
+     */
+    public static enum SubscriptionGrantStatus {
+        GRANT_PENDING,
+        REVOKE_PENDING,
+        GRANT_IN_PROGRESS,
+        REVOKE_IN_PROGRESS,
+        GRANTED,
+        REVOKED,
+        GRANT_FAILED,
+        REVOKE_FAILED
+    }
+
+    /**
+     * SubscriptionGrant 聚合状态（对齐 AWS DataZone SubscriptionGrantOverallStatus）。
+     */
+    public static enum SubscriptionGrantOverallStatus {
+        PENDING,
+        IN_PROGRESS,
+        COMPLETED,
+        GRANT_FAILED,
+        REVOKE_FAILED,
+        GRANT_AND_REVOKE_FAILED,
+        INACCESSIBLE
+    }
 }

@@ -12,6 +12,10 @@ import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
 import com.example.model.StatusEnums.DomainStatus;
+import com.example.model.Subscription;
+import com.example.model.SubscriptionGrant;
+import com.example.model.SubscriptionRequest;
+import com.example.model.SubscriptionTarget;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -30,6 +34,10 @@ public class DeleteDomain implements RouteHandler {
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<DataSource> dataSourceTable;
     private final DynamoDbTable<DataSourceRun> dataSourceRunTable;
+    private final DynamoDbTable<SubscriptionTarget> subscriptionTargetTable;
+    private final DynamoDbTable<SubscriptionRequest> subscriptionRequestTable;
+    private final DynamoDbTable<Subscription> subscriptionTable;
+    private final DynamoDbTable<SubscriptionGrant> subscriptionGrantTable;
     private final ObjectMapper mapper;
 
     public DeleteDomain(
@@ -40,6 +48,10 @@ public class DeleteDomain implements RouteHandler {
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<DataSource> dataSourceTable,
             DynamoDbTable<DataSourceRun> dataSourceRunTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
             ObjectMapper mapper) {
         this.domainTable = domainTable;
         this.projectTable = projectTable;
@@ -48,6 +60,10 @@ public class DeleteDomain implements RouteHandler {
         this.assetTable = assetTable;
         this.dataSourceTable = dataSourceTable;
         this.dataSourceRunTable = dataSourceRunTable;
+        this.subscriptionTargetTable = subscriptionTargetTable;
+        this.subscriptionRequestTable = subscriptionRequestTable;
+        this.subscriptionTable = subscriptionTable;
+        this.subscriptionGrantTable = subscriptionGrantTable;
         this.mapper = mapper;
     }
 
@@ -95,7 +111,29 @@ public class DeleteDomain implements RouteHandler {
                             .queryConditional(byDomain)
                             .build();
                     // Delete in dependency order:
-                    // DataSourceRuns -> DataSources -> Assets (all revisions) -> Environments -> EnvironmentProfiles -> Projects -> Domain
+                    // SubscriptionGrants -> Subscriptions -> SubscriptionRequests -> SubscriptionTargets ->
+                    // DataSourceRuns -> DataSources -> Assets (all revisions) ->
+                    // Environments -> EnvironmentProfiles -> Projects -> Domain
+                    for (var page : subscriptionGrantTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (SubscriptionGrant grant : page.items()) {
+                            subscriptionGrantTable.deleteItem(Key.builder().partitionValue(grant.getId()).build());
+                        }
+                    }
+                    for (var page : subscriptionTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (Subscription sub : page.items()) {
+                            subscriptionTable.deleteItem(Key.builder().partitionValue(sub.getId()).build());
+                        }
+                    }
+                    for (var page : subscriptionRequestTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (SubscriptionRequest req : page.items()) {
+                            subscriptionRequestTable.deleteItem(Key.builder().partitionValue(req.getId()).build());
+                        }
+                    }
+                    for (var page : subscriptionTargetTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (SubscriptionTarget target : page.items()) {
+                            subscriptionTargetTable.deleteItem(Key.builder().partitionValue(target.getId()).build());
+                        }
+                    }
                     for (var page : dataSourceRunTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
                         for (DataSourceRun run : page.items()) {
                             dataSourceRunTable.deleteItem(Key.builder().partitionValue(run.getId()).build());
@@ -135,11 +173,20 @@ public class DeleteDomain implements RouteHandler {
                             .limit(1)
                             .build();
 
-                    var dsIter = dataSourceTable.index(Constants.GSI_BY_DOMAIN).query(checkOne).iterator();
-                    if (dsIter.hasNext() && !dsIter.next().items().isEmpty()) {
-                        return ResponseUtils.conflictError(
-                                "Domain cannot be deleted while data sources still exist. Delete child resources first or pass skipDeletionCheck=true / cascadeDelete=true.",
-                                mapper);
+                    if (hasAny(subscriptionGrantTable, checkOne)) {
+                        return conflict("subscription grants");
+                    }
+                    if (hasAny(subscriptionTable, checkOne)) {
+                        return conflict("subscriptions");
+                    }
+                    if (hasAny(subscriptionRequestTable, checkOne)) {
+                        return conflict("subscription requests");
+                    }
+                    if (hasAny(subscriptionTargetTable, checkOne)) {
+                        return conflict("subscription targets");
+                    }
+                    if (hasAny(dataSourceTable, checkOne)) {
+                        return conflict("data sources");
                     }
 
                     QueryEnhancedRequest checkOneAsset = QueryEnhancedRequest.builder()
@@ -149,30 +196,17 @@ public class DeleteDomain implements RouteHandler {
                                     .build()))
                             .limit(1)
                             .build();
-
-                    var assetIter = assetTable.index(Constants.GSI_BY_DOMAIN).query(checkOneAsset).iterator();
-                    if (assetIter.hasNext() && !assetIter.next().items().isEmpty()) {
-                        return ResponseUtils.conflictError(
-                                "Domain cannot be deleted while assets still exist. Delete child resources first or pass skipDeletionCheck=true / cascadeDelete=true.",
-                                mapper);
+                    if (hasAny(assetTable, checkOneAsset)) {
+                        return conflict("assets");
                     }
-                    var envIter = environmentTable.index(Constants.GSI_BY_DOMAIN).query(checkOne).iterator();
-                    if (envIter.hasNext() && !envIter.next().items().isEmpty()) {
-                        return ResponseUtils.conflictError(
-                                "Domain cannot be deleted while environments still exist. Delete child resources first or pass skipDeletionCheck=true / cascadeDelete=true.",
-                                mapper);
+                    if (hasAny(environmentTable, checkOne)) {
+                        return conflict("environments");
                     }
-                    var profileIter = envProfileTable.index(Constants.GSI_BY_DOMAIN).query(checkOne).iterator();
-                    if (profileIter.hasNext() && !profileIter.next().items().isEmpty()) {
-                        return ResponseUtils.conflictError(
-                                "Domain cannot be deleted while environment profiles still exist. Delete child resources first or pass skipDeletionCheck=true / cascadeDelete=true.",
-                                mapper);
+                    if (hasAny(envProfileTable, checkOne)) {
+                        return conflict("environment profiles");
                     }
-                    var projectIter = projectTable.index(Constants.GSI_BY_DOMAIN).query(checkOne).iterator();
-                    if (projectIter.hasNext() && !projectIter.next().items().isEmpty()) {
-                        return ResponseUtils.conflictError(
-                                "Domain cannot be deleted while projects still exist. Delete child resources first or pass skipDeletionCheck=true / cascadeDelete=true.",
-                                mapper);
+                    if (hasAny(projectTable, checkOne)) {
+                        return conflict("projects");
                     }
                 }
             }
@@ -183,6 +217,18 @@ public class DeleteDomain implements RouteHandler {
         } catch (Exception e) {
             return ResponseUtils.internalError("Error deleting domain: " + e.getMessage(), mapper);
         }
+    }
+
+    private <T> boolean hasAny(DynamoDbTable<T> table, QueryEnhancedRequest req) {
+        var iter = table.index(Constants.GSI_BY_DOMAIN).query(req).iterator();
+        return iter.hasNext() && !iter.next().items().isEmpty();
+    }
+
+    private APIGatewayProxyResponseEvent conflict(String resourceLabel) {
+        return ResponseUtils.conflictError(
+                "Domain cannot be deleted while " + resourceLabel
+                        + " still exist. Delete child resources first or pass skipDeletionCheck=true / cascadeDelete=true.",
+                mapper);
     }
 
     private Boolean parseBooleanParam(Map<String, String> queryParams, String name) {

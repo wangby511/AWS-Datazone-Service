@@ -11,6 +11,7 @@ import com.example.handler.api.domain.*;
 import com.example.handler.api.environment.*;
 import com.example.handler.api.environmentprofile.*;
 import com.example.handler.api.project.*;
+import com.example.handler.api.subscription.*;
 import com.example.model.Asset;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
@@ -18,6 +19,10 @@ import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
+import com.example.model.Subscription;
+import com.example.model.SubscriptionGrant;
+import com.example.model.SubscriptionRequest;
+import com.example.model.SubscriptionTarget;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -54,8 +59,18 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 System.getenv("DATA_SOURCE_TABLE_NAME"), TableSchema.fromBean(DataSource.class));
         DynamoDbTable<DataSourceRun> dataSourceRunTable = enhancedClient.table(
                 System.getenv("DATA_SOURCE_RUN_TABLE_NAME"), TableSchema.fromBean(DataSourceRun.class));
+        DynamoDbTable<SubscriptionTarget> subscriptionTargetTable = enhancedClient.table(
+                System.getenv("SUBSCRIPTION_TARGET_TABLE_NAME"), TableSchema.fromBean(SubscriptionTarget.class));
+        DynamoDbTable<SubscriptionRequest> subscriptionRequestTable = enhancedClient.table(
+                System.getenv("SUBSCRIPTION_REQUEST_TABLE_NAME"), TableSchema.fromBean(SubscriptionRequest.class));
+        DynamoDbTable<Subscription> subscriptionTable = enhancedClient.table(
+                System.getenv("SUBSCRIPTION_TABLE_NAME"), TableSchema.fromBean(Subscription.class));
+        DynamoDbTable<SubscriptionGrant> subscriptionGrantTable = enhancedClient.table(
+                System.getenv("SUBSCRIPTION_GRANT_TABLE_NAME"), TableSchema.fromBean(SubscriptionGrant.class));
 
-        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable, dataSourceTable, dataSourceRunTable, objectMapper);
+        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
+                dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
+                subscriptionTable, subscriptionGrantTable, objectMapper);
     }
 
     public EnvironmentDispatcher(
@@ -66,9 +81,15 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<DataSource> dataSourceTable,
             DynamoDbTable<DataSourceRun> dataSourceRunTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
             ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable, dataSourceTable, dataSourceRunTable, objectMapper);
+        registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
+                dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
+                subscriptionTable, subscriptionGrantTable, objectMapper);
     }
 
     public static ObjectMapper createDefaultObjectMapper() {
@@ -90,6 +111,10 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<DataSource> dataSourceTable,
             DynamoDbTable<DataSourceRun> dataSourceRunTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
             ObjectMapper mapper) {
 
         // Domain API (/v2/domains)
@@ -98,7 +123,9 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}", "GET", new GetDomain(domainTable, mapper));
         register("/v2/domains/{domainIdentifier}", "PUT", new UpdateDomain(domainTable, mapper));
         register("/v2/domains/{domainIdentifier}", "DELETE",
-                new DeleteDomain(domainTable, projTable, envProfileTable, environmentTable, assetTable, dataSourceTable, dataSourceRunTable, mapper));
+                new DeleteDomain(domainTable, projTable, envProfileTable, environmentTable, assetTable,
+                        dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
+                        subscriptionTable, subscriptionGrantTable, mapper));
 
         // Project API (/v2/domains/{domainIdentifier}/projects)
         register("/v2/domains/{domainIdentifier}/projects", "POST", new CreateProject(projTable, domainTable, mapper));
@@ -106,9 +133,10 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "GET", new GetProject(projTable, mapper));
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "PATCH", new UpdateProject(projTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "DELETE",
-                new DeleteProject(projTable, environmentTable, envProfileTable, assetTable, dataSourceTable, mapper));
+                new DeleteProject(projTable, environmentTable, envProfileTable, assetTable, dataSourceTable,
+                        subscriptionTargetTable, subscriptionTable, subscriptionRequestTable, mapper));
 
-        // EnvironmentProfile API (/v2/domains/{domainIdentifier}/environment-profiles)
+        // EnvironmentProfile API
         register("/v2/domains/{domainIdentifier}/environment-profiles", "POST",
                 new CreateEnvironmentProfile(envProfileTable, domainTable, projTable, mapper));
         register("/v2/domains/{domainIdentifier}/environment-profiles", "GET",
@@ -120,7 +148,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}/environment-profiles/{identifier}", "DELETE",
                 new DeleteEnvironmentProfile(envProfileTable, environmentTable, mapper));
 
-        // Environment API (/v2/domains/{domainIdentifier}/environments)
+        // Environment & SubscriptionTarget API
         register("/v2/domains/{domainIdentifier}/environments", "POST",
                 new CreateEnvironment(environmentTable, domainTable, projTable, envProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments", "GET",
@@ -130,7 +158,18 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}/environments/{identifier}", "PATCH",
                 new UpdateEnvironment(environmentTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments/{identifier}", "DELETE",
-                new DeleteEnvironment(environmentTable, dataSourceTable, mapper));
+                new DeleteEnvironment(environmentTable, dataSourceTable, subscriptionTargetTable, subscriptionGrantTable, mapper));
+
+        register("/v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets", "POST",
+                new CreateSubscriptionTarget(subscriptionTargetTable, domainTable, environmentTable, mapper));
+        register("/v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets", "GET",
+                new ListSubscriptionTargets(subscriptionTargetTable, environmentTable, mapper));
+        register("/v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets/{targetIdentifier}", "GET",
+                new GetSubscriptionTarget(subscriptionTargetTable, mapper));
+        register("/v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets/{targetIdentifier}", "PATCH",
+                new UpdateSubscriptionTarget(subscriptionTargetTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets/{targetIdentifier}", "DELETE",
+                new DeleteSubscriptionTarget(subscriptionTargetTable, subscriptionGrantTable, mapper));
 
         // Asset, Listing & Search API
         register("/v2/domains/{domainIdentifier}/assets", "POST",
@@ -138,11 +177,15 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}/assets/{identifier}", "GET",
                 new GetAsset(assetTable, mapper));
         register("/v2/domains/{domainIdentifier}/assets/{identifier}", "DELETE",
-                new DeleteAsset(assetTable, mapper));
+                new DeleteAsset(assetTable, subscriptionTable, mapper));
         register("/v2/domains/{domainIdentifier}/assets/{identifier}/revisions", "POST",
                 new CreateAssetRevision(assetTable, domainTable, projTable, mapper));
         register("/v2/domains/{domainIdentifier}/listings/change-set", "POST",
                 new CreateListingChangeSet(assetTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/listings/search", "POST",
+                new SearchListings(assetTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/listings/{identifier}", "GET",
+                new GetListing(assetTable, mapper));
         register("/v2/domains/{domainIdentifier}/search", "POST",
                 new SearchAssets(assetTable, domainTable, mapper));
 
@@ -163,6 +206,42 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 new ListDataSourceRuns(dataSourceRunTable, dataSourceTable, mapper));
         register("/v2/domains/{domainIdentifier}/data-source-runs/{identifier}", "GET",
                 new GetDataSourceRun(dataSourceRunTable, mapper));
+
+        // SubscriptionRequest, Subscription & SubscriptionGrant API
+        register("/v2/domains/{domainIdentifier}/subscription-requests", "POST",
+                new CreateSubscriptionRequest(subscriptionRequestTable, subscriptionTable, assetTable, domainTable, projTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscription-requests", "GET",
+                new ListSubscriptionRequests(subscriptionRequestTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}", "GET",
+                new GetSubscriptionRequestDetails(subscriptionRequestTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}", "PATCH",
+                new UpdateSubscriptionRequest(subscriptionRequestTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}", "DELETE",
+                new DeleteSubscriptionRequest(subscriptionRequestTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}/accept", "PUT",
+                new AcceptSubscriptionRequest(subscriptionRequestTable, subscriptionTable, subscriptionTargetTable,
+                        subscriptionGrantTable, assetTable, domainTable, projTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}/reject", "PUT",
+                new RejectSubscriptionRequest(subscriptionRequestTable, mapper));
+
+        register("/v2/domains/{domainIdentifier}/subscriptions", "GET",
+                new ListSubscriptions(subscriptionTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscriptions/{identifier}/cancel", "PUT",
+                new CancelSubscription(subscriptionTable, subscriptionGrantTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscriptions/{identifier}/revoke", "PUT",
+                new RevokeSubscription(subscriptionTable, subscriptionGrantTable, mapper));
+
+        register("/v2/domains/{domainIdentifier}/subscription-grants", "POST",
+                new CreateSubscriptionGrant(subscriptionGrantTable, subscriptionTable, subscriptionTargetTable,
+                        assetTable, domainTable, environmentTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscription-grants", "GET",
+                new ListSubscriptionGrants(subscriptionGrantTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscription-grants/{identifier}", "GET",
+                new GetSubscriptionGrant(subscriptionGrantTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscription-grants/{identifier}", "DELETE",
+                new DeleteSubscriptionGrant(subscriptionGrantTable, mapper));
+        register("/v2/domains/{domainIdentifier}/subscription-grants/{identifier}/status/{assetIdentifier}", "PATCH",
+                new UpdateSubscriptionGrantStatus(subscriptionGrantTable, mapper));
     }
 
     @Override

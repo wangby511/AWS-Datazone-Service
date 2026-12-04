@@ -4,134 +4,118 @@
 [![Build](https://img.shields.io/badge/Build-Maven-blue)](https://maven.apache.org/)
 [![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20DynamoDB-yellow)](https://aws.amazon.com/)
 
-这是一个基于 AWS Lambda 和 DynamoDB 构建的后端服务，对照 [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html) 模拟核心资源管理功能。当前完整覆盖 **Domain → Project → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / Listing / Search** 的 `/v2` RESTful 契约与跨资源逻辑关系。
+这是一个基于 AWS Lambda 和 DynamoDB 构建的后端服务，对照 [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html) 模拟核心资源管理功能。当前完整覆盖**数据生产侧与消费侧闭环**：**Domain → Project → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / Listing / Search → SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant**（共 55 条 `/v2` RESTful 路由，11 张 DynamoDB 表）。
 
 ## 📚 目录
 - [架构设计](#-架构设计)
 - [快速开始](#-快速开始)
 - [API 文档](#-api-文档)
-  - [1. Domain 接口](#1-domain-接口)
-  - [2. Project 接口](#2-project-接口)
-  - [3. EnvironmentProfile 接口](#3-environmentprofile-接口)
-  - [4. Environment 接口](#4-environment-接口)
-  - [5. Asset / Listing / Search 接口](#5-asset--listing--search-接口)
-  - [6. DataSource / DataSourceRun 接口](#6-datasource--datasourcerun-接口)
+  - [1. Domain & Project](#1-domain--project-接口)
+  - [2. EnvironmentProfile & Environment](#2-environmentprofile--environment-接口)
+  - [3. Asset / Listing / Search](#3-asset--listing--search-接口)
+  - [4. DataSource / DataSourceRun](#4-datasource--datasourcerun-接口)
+  - [5. SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant](#5-subscriptiontarget--subscriptionrequest--subscription--subscriptiongrant-接口)
 - [开发指南](#-开发指南)
 
 ## 🏗 架构设计
 
 * **计算层**: AWS Lambda (Java 17) 接收 API Gateway 代理请求。
-* **分发层**: `EnvironmentDispatcher` 根据 `/v2` Resource Path 和 HTTP Method 路由到对应 `RouteHandler`（共 34 条路由），统一配置 Jackson (`NON_NULL`) 与 AWS 风格 JSON 错误响应 (`Content-Type: application/json`、`x-amzn-ErrorType`)。
-* **存储层**: Amazon DynamoDB (AWS SDK v2 Enhanced Client)：
-    * **Domain 表** (`DOMAIN_TABLE_NAME`): PK `id`。
-    * **Project 表** (`PROJ_TABLE_NAME`): PK `id`，GSI `by-domain` (`domainId`)。
-    * **EnvironmentProfile 表** (`ENV_PROFILE_TABLE_NAME`): PK `id`，GSIs `by-domain` (`domainId`)、`by-project` (`projectId`)。
-    * **Environment 表** (`ENV_TABLE_NAME`): PK `id`，GSIs `by-domain` (`domainId`)、`by-project` (`projectId`)、`by-profile` (`environmentProfileId`)。
-    * **Asset 表** (`ASSET_TABLE_NAME`): 复合主键 `id` + `revisionKey`（`LATEST` 与不可变 `REV#<n>`），GSIs `by-domain` (`domainId` + `revisionKey`)、`by-project` (`owningProjectId` + `revisionKey`)、`by-external-id` (`externalIdKey` + `revisionKey`)。
-    * **DataSource 表** (`DATA_SOURCE_TABLE_NAME`): PK `id`，GSIs `by-domain` (`domainId`)、`by-project` (`projectId`)、`by-environment` (`environmentId`，稀疏 GSI 兼容 V2 `connectionId` 模式)。
-    * **DataSourceRun 表** (`DATA_SOURCE_RUN_TABLE_NAME`): PK `id`，GSIs `by-domain` (`domainId`)、`by-data-source` (`dataSourceId`)。
+* **分发层**: `EnvironmentDispatcher` 统一分发 55 条 `/v2` 路由，输出 AWS 风格 JSON 响应与 `x-amzn-ErrorType` 错误头。
+* **存储层** (11 张 DynamoDB 表，Enhanced Client v2):
+    * **Domain** (`DOMAIN_TABLE_NAME`): PK `id`
+    * **Project** (`PROJ_TABLE_NAME`): PK `id`, GSI `by-domain` (`domainId`)
+    * **EnvironmentProfile** (`ENV_PROFILE_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-project`
+    * **Environment** (`ENV_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-project`, `by-profile`
+    * **Asset** (`ASSET_TABLE_NAME`): 复合主键 `id` + `revisionKey` (`LATEST` / `REV#<n>`), GSIs `by-domain`, `by-project`, `by-external-id`, `by-listing-id`
+    * **DataSource** (`DATA_SOURCE_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-project`, `by-environment`
+    * **DataSourceRun** (`DATA_SOURCE_RUN_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-data-source`
+    * **SubscriptionTarget** (`SUBSCRIPTION_TARGET_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-environment`, `by-project`
+    * **SubscriptionRequest** (`SUBSCRIPTION_REQUEST_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-approver-project`, `by-requester-project`
+    * **Subscription** (`SUBSCRIPTION_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-listing`, `by-owning-project`, `by-approver-project`
+    * **SubscriptionGrant** (`SUBSCRIPTION_GRANT_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-subscription`, `by-target`, `by-environment`
 
 ## 🚀 快速开始
 
-### 先决条件
-* Java JDK 17+
-* Apache Maven 3.8+
-
-### 构建与测试
 ```bash
-mvn clean package
+mvn clean package   # 编译 + 运行全部单元测试 + 打包 Fat Jar
+mvn clean test      # 仅运行单元测试
 ```
-> 构建成功后，`target/` 目录下会生成 `aws-datazone-api-1.0-SNAPSHOT.jar`。仅运行单测可执行 `mvn clean test`。
 
 ---
 
 ## 📖 API 文档
 
-### 1. Domain 接口
-**Base Path:** `/v2/domains`
+### 1. Domain & Project 接口
+* `POST /v2/domains` (`CreateDomain`, 201) · `GET /v2/domains` (`ListDomains`, `?status=`)
+* `GET /v2/domains/{domainIdentifier}` (`GetDomain`) · `PUT` (`UpdateDomain`) · `DELETE` (`DeleteDomain`, `?skipDeletionCheck=` / `?cascadeDelete=`, 202)
+* `POST /v2/domains/{domainIdentifier}/projects` (`CreateProject`, 201) · `GET` (`ListProjects`, `?name=`)
+* `GET /v2/domains/{domainIdentifier}/projects/{identifier}` (`GetProject`) · `PATCH` (`UpdateProject`) · `DELETE` (`DeleteProject`, `?skipDeletionCheck=`, 202)
 
-| 方法 | URI | 描述 | 请求 / 响应说明 |
-| :--- | :--- | :--- | :--- |
-| **POST** | `/` | `CreateDomain` | **Resp (201):** `{ "id": "dzd-...", "arn": "...", "rootDomainUnitId": "...", "portalUrl": "...", "status": "AVAILABLE", ... }` |
-| **GET** | `/` | `ListDomains` | **Params:** `?status=AVAILABLE&maxResults=10&nextToken=...` (`maxResults`: `1-50`) |
-| **GET** | `/{domainIdentifier}` | `GetDomain` | **Resp (200):** Domain 详情 |
-| **PUT** | `/{domainIdentifier}` | `UpdateDomain` | **Body:** `{ "name?", "description?", "domainExecutionRole?", "serviceRole?", "clientToken?" }` |
-| **DELETE** | `/{domainIdentifier}` | `DeleteDomain` | **Params:** `?skipDeletionCheck=true` 或 `?cascadeDelete=true`（互斥）<br>**Resp (202):** `{ "status": "DELETING" }` |
+### 2. EnvironmentProfile & Environment 接口
+* `POST/GET /v2/domains/{domainIdentifier}/environment-profiles` · `GET/PUT/DELETE .../environment-profiles/{identifier}`
+* `POST/GET /v2/domains/{domainIdentifier}/environments`（兼容 V1 `environmentProfileIdentifier` 与 V2 `environmentConfigurationId`）
+* `GET/PATCH/DELETE /v2/domains/{domainIdentifier}/environments/{identifier}`（删除前校验无关联 `DataSource`、`SubscriptionTarget` 与活跃 `SubscriptionGrant`）
 
-### 2. Project 接口
-**Base Path:** `/v2/domains/{domainIdentifier}/projects`
+### 3. Asset / Listing / Search 接口
+* `POST /v2/domains/{domainIdentifier}/assets` (`CreateAsset`, 201)
+* `GET /v2/domains/{domainIdentifier}/assets/{identifier}` (`GetAsset`, `?revision=`)
+* `POST /v2/domains/{domainIdentifier}/assets/{identifier}/revisions` (`CreateAssetRevision`, 201)
+* `DELETE /v2/domains/{domainIdentifier}/assets/{identifier}` (`DeleteAsset`, 拦截 `ACTIVE` Listing 与 `APPROVED` Subscription，清理全部 Revision, 204)
+* `POST /v2/domains/{domainIdentifier}/search` (`Search`, 返回标准 `AssetItem`)
+* `POST /v2/domains/{domainIdentifier}/listings/change-set` (`CreateListingChangeSet`, `PUBLISH` / `UNPUBLISH`, 200)
+* `POST /v2/domains/{domainIdentifier}/listings/search` (`SearchListings`, 仅返回公开目录中 `ACTIVE` 的 Listing, 200)
+* `GET /v2/domains/{domainIdentifier}/listings/{identifier}` (`GetListing`, `?listingRevision=`, 200)
 
-| 方法 | URI | 描述 | 请求 / 响应说明 |
-| :--- | :--- | :--- | :--- |
-| **POST** | `/` | `CreateProject` | **Resp (201):** `{ "id": "...", "domainId": "dzd-...", "projectStatus": "ACTIVE", ... }` |
-| **GET** | `/` | `ListProjects` | **Params:** `?name=...&maxResults=10&nextToken=...` |
-| **GET** | `/{identifier}` | `GetProject` | **Resp (200):** Project 详情 |
-| **PATCH** | `/{identifier}` | `UpdateProject` | **Body:** `{ "name?", "description?", "glossaryTerms?" }` |
-| **DELETE** | `/{identifier}` | `DeleteProject` | **Params:** `?skipDeletionCheck=true|false`；**Resp (202)** |
+### 4. DataSource / DataSourceRun 接口
+* `POST/GET /v2/domains/{domainIdentifier}/data-sources` (`CreateDataSource` 返回 200，`ListDataSources` 返回 `DataSourceSummary`)
+* `GET/PATCH/DELETE /v2/domains/{domainIdentifier}/data-sources/{identifier}`（删除清理历史 Run 并返回 200）
+* `POST/GET /v2/domains/{domainIdentifier}/data-sources/{identifier}/runs` (`StartDataSourceRun` 按 `externalIdentifier` 自动创建/更新 Asset Revision 与 `publishOnImport`、`ListDataSourceRuns`)
+* `GET /v2/domains/{domainIdentifier}/data-source-runs/{identifier}` (`GetDataSourceRun`)
 
-### 3. EnvironmentProfile 接口
-**Base Path:** `/v2/domains/{domainIdentifier}/environment-profiles`
-
-| 方法 | URI | 描述 | 请求 / 响应说明 |
-| :--- | :--- | :--- | :--- |
-| **POST** | `/` | `CreateEnvironmentProfile` | **Body:** `{ "name", "projectIdentifier", "environmentBlueprintIdentifier", "awsAccountId?", "awsAccountRegion?", "userParameters?" }` |
-| **GET** | `/` | `ListEnvironmentProfiles` | **Params:** `?projectIdentifier=&environmentBlueprintIdentifier=&awsAccountId=&awsAccountRegion=&name=&maxResults=10&nextToken=` |
-| **GET** | `/{identifier}` | `GetEnvironmentProfile` | **Resp (200):** Profile 详情 |
-| **PUT** | `/{identifier}` | `UpdateEnvironmentProfile` | **Resp (200):** 更新后的 Profile |
-| **DELETE** | `/{identifier}` | `DeleteEnvironmentProfile` | **Resp (204):** 存在关联 Environment 时返回 `409` |
-
-### 4. Environment 接口
-**Base Path:** `/v2/domains/{domainIdentifier}/environments`
-
-| 方法 | URI | 描述 | 请求 / 响应说明 |
-| :--- | :--- | :--- | :--- |
-| **POST** | `/` | `CreateEnvironment` | **Body:** `{ "name", "projectIdentifier", "environmentProfileIdentifier?" (V1) / "environmentConfigurationId?" (V2), ... }` |
-| **GET** | `/` | `ListEnvironments` | **Params:** `?projectIdentifier=&environmentProfileIdentifier=&environmentBlueprintIdentifier=&awsAccountId=&awsAccountRegion=&provider=&status=&name=&maxResults=10&nextToken=` |
-| **GET** | `/{identifier}` | `GetEnvironment` | **Resp (200):** Environment 详情 |
-| **PATCH** | `/{identifier}` | `UpdateEnvironment` | **Resp (200):** 更新后的 Environment |
-| **DELETE** | `/{identifier}` | `DeleteEnvironment` | **Resp (204):** 存在关联 DataSource 时返回 `409 ConflictException` |
-
-### 5. Asset / Listing / Search 接口
-**Base Path:** `/v2/domains/{domainIdentifier}`
-
-| 方法 | URI | 描述 | 请求 / 响应说明 |
-| :--- | :--- | :--- | :--- |
-| **POST** | `/assets` | `CreateAsset` | **Resp (201):** 写入 `REV#1` 与 `LATEST`，含 `formsOutput` / `readOnlyFormsOutput` |
-| **GET** | `/assets/{identifier}` | `GetAsset` | **Params:** `?revision=1`（可选，默认 `LATEST`）；`listing` 仅含 `{ listingId, listingStatus }` |
-| **POST** | `/assets/{identifier}/revisions` | `CreateAssetRevision` | **Resp (201):** 递增不可变 `revision` |
-| **DELETE** | `/assets/{identifier}` | `DeleteAsset` | **Resp (204):** 删除全部 Revision；若存在 `ACTIVE` Listing 返回 `409` |
-| **POST** | `/listings/change-set` | `CreateListingChangeSet` | **Body:** `{ "action": "PUBLISH|UNPUBLISH", "entityType": "ASSET", "entityIdentifier", "entityRevision?" }`；**Resp (200)** |
-| **POST** | `/search` | `Search` | **Resp (200):** `{ "items": [{ "assetItem": { "identifier": "...", ... } }], "nextToken", "totalMatchCount" }` |
-
-### 6. DataSource / DataSourceRun 接口
-**Base Path:** `/v2/domains/{domainIdentifier}`
-
-| 方法 | URI | 描述 | 请求 / 响应说明 |
-| :--- | :--- | :--- | :--- |
-| **POST** | `/data-sources` | `CreateDataSource` | **Body:** `{ "name", "projectIdentifier", "type", "environmentIdentifier?" (V1) / "connectionIdentifier?" (V2), "publishOnImport?", "enableSetting?", "configuration?", "assetFormsInput?", "schedule?", "recommendation?" }`<br>**Resp (200):** 对齐官方返回 `200 OK` |
-| **GET** | `/data-sources` | `ListDataSources` | **Params:** `?projectIdentifier=&environmentIdentifier=&connectionIdentifier=&type=&status=&name=&maxResults=10&nextToken=`<br>**Resp (200):** `DataSourceSummary` 列表（`dataSourceId`） |
-| **GET** | `/data-sources/{identifier}` | `GetDataSource` | **Resp (200):** DataSource 详情 |
-| **PATCH** | `/data-sources/{identifier}` | `UpdateDataSource` | **Resp (200):** 更新后的 DataSource |
-| **DELETE** | `/data-sources/{identifier}` | `DeleteDataSource` | **Resp (200):** 清理历史 `DataSourceRun` 并返回被删 DataSource 摘要（已导入的 `Asset` 仍归属 Project） |
-| **POST** | `/data-sources/{identifier}/runs` | `StartDataSourceRun` | **Body:** `{ "clientToken?", "simulatedAssets?" }`；按 `externalIdentifier` 幂等创建/更新 Asset Revision（支持 `readOnlyFormsOutput` 与 `publishOnImport` 自动发布 Listing）并刷新 DataSource `lastRun*` 统计；**Resp (200)** |
-| **GET** | `/data-sources/{identifier}/runs` | `ListDataSourceRuns` | **Params:** `?status=&maxResults=10&nextToken=` |
-| **GET** | `/data-source-runs/{identifier}` | `GetDataSourceRun` | **Resp (200):** DataSourceRun 详情（含 `runStatisticsForAssets`） |
+### 5. SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant 接口
+* **SubscriptionTarget**（绑定消费者 Environment）:
+  * `POST /v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets` (`CreateSubscriptionTarget`, 201)
+  * `GET /v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets` (`ListSubscriptionTargets`, 200)
+  * `GET / PATCH / DELETE /v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets/{targetIdentifier}`（删除前拦截活跃 `SubscriptionGrant`）
+* **SubscriptionRequest**（消费者申请 → 生产者审批流）:
+  * `POST /v2/domains/{domainIdentifier}/subscription-requests` (`CreateSubscriptionRequest`, 校验目标 Listing 为 `ACTIVE`、禁止自订阅、拦截重复 `PENDING` 申请与重复 `APPROVED` 订阅, 状态 `PENDING`, 201)
+  * `GET /v2/domains/{domainIdentifier}/subscription-requests` (`ListSubscriptionRequests`, `?approverProjectId=&owningProjectId=&subscribedListingId=&status=`)
+  * `GET / PATCH / DELETE /v2/domains/{domainIdentifier}/subscription-requests/{identifier}`（仅 `PENDING` 允许更新或删除）
+  * `PUT /v2/domains/{domainIdentifier}/subscription-requests/{identifier}/accept` (`AcceptSubscriptionRequest`, 置为 `ACCEPTED`、创建 `Subscription(APPROVED)`，并为匹配 `applicableAssetTypes` 且 `subscriptionGrantCreationMode=AUTOMATIC` 的消费者 `SubscriptionTarget` 自动签发 `SubscriptionGrant(COMPLETED/GRANTED)`, 200)
+  * `PUT /v2/domains/{domainIdentifier}/subscription-requests/{identifier}/reject` (`RejectSubscriptionRequest`, 置为 `REJECTED`, 200)
+* **Subscription**（生效订阅管理）:
+  * `GET /v2/domains/{domainIdentifier}/subscriptions` (`ListSubscriptions`, `?owningProjectId=&approverProjectId=&subscribedListingId=&subscriptionRequestIdentifier=&status=`)
+  * `PUT /v2/domains/{domainIdentifier}/subscriptions/{identifier}/cancel` (`CancelSubscription`, `APPROVED -> CANCELLED`，同步将关联 `SubscriptionGrant` 置为 `REVOKED`, 200)
+  * `PUT /v2/domains/{domainIdentifier}/subscriptions/{identifier}/revoke` (`RevokeSubscription`, `APPROVED -> REVOKED`，除非 `retainPermissions=true` 否则同步撤销关联 `SubscriptionGrant`, 200)
+* **SubscriptionGrant**（实际权限授权与状态回调）:
+  * `POST /v2/domains/{domainIdentifier}/subscription-grants` (`CreateSubscriptionGrant`, 校验 `Environment`、`SubscriptionTarget`、`APPROVED` Subscription 与 `applicableAssetTypes`, `MANUAL` 模式初始 `GRANT_PENDING` / `AUTOMATIC` 初始 `GRANTED`, 200)
+  * `GET /v2/domains/{domainIdentifier}/subscription-grants` (`ListSubscriptionGrants`, `?environmentId=&subscriptionId=&subscriptionTargetId=&subscribedListingId=`, 200)
+  * `GET /v2/domains/{domainIdentifier}/subscription-grants/{identifier}` (`GetSubscriptionGrant`, 200)
+  * `PATCH /v2/domains/{domainIdentifier}/subscription-grants/{identifier}/status/{assetIdentifier}` (`UpdateSubscriptionGrantStatus`, 更新资产授权状态/失败原因并自动汇总 `overallStatus`, 200)
+  * `DELETE /v2/domains/{domainIdentifier}/subscription-grants/{identifier}` (`DeleteSubscriptionGrant`, 200)
 
 ---
 
 ## 💻 开发指南
 
-### 完整资源逻辑与删除依赖链
+### 完整生产 + 消费链路与级联删除顺序
 ```text
-Domain (AVAILABLE)
- └── Project (ACTIVE, 同 Domain 下名称唯一)
-      ├── EnvironmentProfile (同 Domain 下名称唯一)
-      ├── Environment (V1 绑 Profile / V2 绑 Config，同 Project 下名称唯一)
-      │    └── DataSource (V1 绑 Environment / V2 绑 Connection，同 Project 下名称唯一)
-      │         └── DataSourceRun ──(按 externalIdentifier 幂等写入/更新 Asset & publishOnImport)──┐
-      └── Asset (直接归属 owningProjectId，不可变 Revision，同 Domain 下 externalIdentifier 唯一) ◄┘
-           └── Listing (PUBLISH -> ACTIVE，删除 Asset 前须 UNPUBLISH)
+[Producer Project]
+  Environment -> DataSource -> DataSourceRun -> Asset(REV#1..N) --(PUBLISH)--> Listing(ACTIVE)
+                                                                                   │
+                                                                    SearchListings / GetListing
+                                                                                   ▼
+[Consumer Project]
+  Environment -> SubscriptionTarget        CreateSubscriptionRequest(PENDING) ◄────┘
+                        │                           │
+                        │              Accept / Reject SubscriptionRequest
+                        │                           │ (Accept)
+                        │                           ▼
+                        │                 Subscription(APPROVED) -> Cancel / Revoke
+                        │                           │
+                        └─────────► SubscriptionGrant(GRANTED / GRANT_PENDING / REVOKED)
+                                     (AUTOMATIC 自动签发 | MANUAL 手动创建 + Status 回调)
 ```
 
-* **级联删除顺序（`DeleteDomain?cascadeDelete=true`）**：`DataSourceRun → DataSource → Asset (全量 Revision) → Environment → EnvironmentProfile → Project → Domain`。
-* **防孤儿检查**：`DeleteAsset` 拦截 `ACTIVE` Listing；`DeleteEnvironment` 拦截 `DataSource`；`DeleteEnvironmentProfile` 拦截 `Environment`；`DeleteProject` 默认拦截 `DataSource`/`Environment`/`EnvironmentProfile`/`Asset`；`DeleteDomain` 默认拦截全部子资源。
+* **`DeleteProject` 删除保护**：非 `skipDeletionCheck=true` 时拦截 `APPROVED` Subscription、`PENDING` SubscriptionRequest、`SubscriptionTarget`、`DataSource`、`Environment`、`EnvironmentProfile` 与 `Asset`。
+* **`DeleteDomain?cascadeDelete=true` 级联删除顺序**：`SubscriptionGrant → Subscription → SubscriptionRequest → SubscriptionTarget → DataSourceRun → DataSource → Asset(全部 Revision) → Environment → EnvironmentProfile → Project → Domain`。

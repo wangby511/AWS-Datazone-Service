@@ -13,6 +13,8 @@ import com.example.model.Project;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.ListingStatus;
 import com.example.model.StatusEnums.ProjectStatus;
+import com.example.model.StatusEnums.SubscriptionStatus;
+import com.example.model.Subscription;
 import com.example.utils.PaginationUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -52,6 +54,10 @@ class AssetHandlersTest {
     private DynamoDbTable<Domain> mockDomainTable;
     @Mock
     private DynamoDbTable<Project> mockProjectTable;
+    @Mock
+    private DynamoDbTable<Subscription> mockSubscriptionTable;
+    @Mock
+    private DynamoDbIndex<Subscription> mockSubListingIndex;
 
     private final ObjectMapper mapper = EnvironmentDispatcher.createDefaultObjectMapper();
 
@@ -248,14 +254,15 @@ class AssetHandlersTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void testDeleteAssetBlockedWhenPublishedAndDeletesAllRevisionsWhenUnpublished() {
-        DeleteAsset handler = new DeleteAsset(mockAssetTable, mapper);
+    void testDeleteAssetBlockedWhenPublishedOrApprovedSubAndDeletesAllRevisionsWhenClear() {
+        DeleteAsset handler = new DeleteAsset(mockAssetTable, mockSubscriptionTable, mapper);
 
         // Published asset cannot be deleted -> 409
         Asset published = Asset.builder()
                 .id(ASSET_ID)
                 .revisionKey("LATEST")
                 .domainId(DOMAIN_ID)
+                .listingId("lst-1")
                 .listing(AssetListingDetails.builder().listingId("lst-1").listingStatus(ListingStatus.ACTIVE).build())
                 .build();
         when(mockAssetTable.getItem(any(Key.class))).thenReturn(published);
@@ -265,11 +272,27 @@ class AssetHandlersTest {
         assertEquals(409, blocked.getStatusCode());
         verify(mockAssetTable, never()).deleteItem(any(Key.class));
 
-        // Unpublished asset deletes LATEST + REV#1 + REV#2 -> 204
+        // Unpublished asset with an APPROVED subscription still cannot be deleted -> 409
         Asset unpublished = published.toBuilder()
                 .listing(AssetListingDetails.builder().listingId("lst-1").listingStatus(ListingStatus.INACTIVE).build())
                 .build();
         when(mockAssetTable.getItem(any(Key.class))).thenReturn(unpublished);
+        when(mockSubscriptionTable.index(Constants.GSI_BY_LISTING)).thenReturn(mockSubListingIndex);
+        SdkIterable<Page<Subscription>> approvedSubs = mock(SdkIterable.class);
+        when(mockSubListingIndex.query(any(QueryEnhancedRequest.class))).thenReturn(approvedSubs);
+        when(approvedSubs.iterator()).thenReturn(Collections.singletonList(
+                Page.create(List.of(Subscription.builder().id("sub-1").status(SubscriptionStatus.APPROVED).build()))).iterator());
+
+        APIGatewayProxyResponseEvent blockedBySub = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", ASSET_ID)));
+        assertEquals(409, blockedBySub.getStatusCode());
+        verify(mockAssetTable, never()).deleteItem(any(Key.class));
+
+        // Unpublished asset with only REVOKED subscription deletes LATEST + REV#1 + REV#2 -> 204
+        SdkIterable<Page<Subscription>> revokedSubs = mock(SdkIterable.class);
+        when(mockSubListingIndex.query(any(QueryEnhancedRequest.class))).thenReturn(revokedSubs);
+        when(revokedSubs.iterator()).thenReturn(Collections.singletonList(
+                Page.create(List.of(Subscription.builder().id("sub-1").status(SubscriptionStatus.REVOKED).build()))).iterator());
 
         PageIterable<Asset> allRevs = mock(PageIterable.class);
         when(mockAssetTable.query(any(QueryEnhancedRequest.class))).thenReturn(allRevs);

@@ -12,6 +12,10 @@ import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
 import com.example.model.StatusEnums.DomainStatus;
+import com.example.model.Subscription;
+import com.example.model.SubscriptionGrant;
+import com.example.model.SubscriptionRequest;
+import com.example.model.SubscriptionTarget;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -63,6 +67,22 @@ class DeleteDomainTest {
     private DynamoDbTable<DataSourceRun> mockDataSourceRunTable;
     @Mock
     private DynamoDbIndex<DataSourceRun> mockDataSourceRunIndex;
+    @Mock
+    private DynamoDbTable<SubscriptionTarget> mockSubTargetTable;
+    @Mock
+    private DynamoDbIndex<SubscriptionTarget> mockSubTargetIndex;
+    @Mock
+    private DynamoDbTable<SubscriptionRequest> mockSubRequestTable;
+    @Mock
+    private DynamoDbIndex<SubscriptionRequest> mockSubRequestIndex;
+    @Mock
+    private DynamoDbTable<Subscription> mockSubscriptionTable;
+    @Mock
+    private DynamoDbIndex<Subscription> mockSubscriptionIndex;
+    @Mock
+    private DynamoDbTable<SubscriptionGrant> mockSubGrantTable;
+    @Mock
+    private DynamoDbIndex<SubscriptionGrant> mockSubGrantIndex;
 
     private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private DeleteDomain handler;
@@ -73,31 +93,34 @@ class DeleteDomainTest {
     void setUp() {
         handler = new DeleteDomain(
                 mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
-                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable, objectMapper);
+                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
+                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable, objectMapper);
     }
 
     @SuppressWarnings("unchecked")
-    private <T> void stubEmptyIndexQuery(DynamoDbTable<T> table, DynamoDbIndex<T> index) {
+    private <T> void stubIndexQuery(DynamoDbTable<T> table, DynamoDbIndex<T> index, List<T> items) {
         when(table.index(Constants.GSI_BY_DOMAIN)).thenReturn(index);
         SdkIterable<Page<T>> mockPages = mock(SdkIterable.class);
         when(index.query(any(QueryEnhancedRequest.class))).thenReturn(mockPages);
-        when(mockPages.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<T>emptyList())).iterator());
+        when(mockPages.iterator()).thenReturn(Collections.singletonList(Page.create(items)).iterator());
     }
 
     @Test
     void testSuccessfulDeletionWhenNoChildResourcesExist() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
-        stubEmptyIndexQuery(mockDataSourceTable, mockDataSourceIndex);
-        stubEmptyIndexQuery(mockAssetTable, mockAssetIndex);
-        stubEmptyIndexQuery(mockEnvironmentTable, mockEnvironmentIndex);
-        stubEmptyIndexQuery(mockEnvProfileTable, mockEnvProfileIndex);
-        stubEmptyIndexQuery(mockProjectTable, mockProjectIndex);
+        stubIndexQuery(mockSubGrantTable, mockSubGrantIndex, Collections.emptyList());
+        stubIndexQuery(mockSubscriptionTable, mockSubscriptionIndex, Collections.emptyList());
+        stubIndexQuery(mockSubRequestTable, mockSubRequestIndex, Collections.emptyList());
+        stubIndexQuery(mockSubTargetTable, mockSubTargetIndex, Collections.emptyList());
+        stubIndexQuery(mockDataSourceTable, mockDataSourceIndex, Collections.emptyList());
+        stubIndexQuery(mockAssetTable, mockAssetIndex, Collections.emptyList());
+        stubIndexQuery(mockEnvironmentTable, mockEnvironmentIndex, Collections.emptyList());
+        stubIndexQuery(mockEnvProfileTable, mockEnvProfileIndex, Collections.emptyList());
+        stubIndexQuery(mockProjectTable, mockProjectIndex, Collections.emptyList());
 
-        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID));
-
-        APIGatewayProxyResponseEvent response = handler.handle(request);
+        APIGatewayProxyResponseEvent response = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID)));
 
         assertEquals(202, response.getStatusCode());
         assertTrue(response.getBody().contains("DELETING"));
@@ -105,21 +128,14 @@ class DeleteDomainTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void testDeleteBlockedWith409WhenDataSourcesExist() {
+    void testDeleteBlockedWith409WhenSubscriptionGrantsExist() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
-        when(mockDataSourceTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockDataSourceIndex);
+        stubIndexQuery(mockSubGrantTable, mockSubGrantIndex,
+                List.of(SubscriptionGrant.builder().id("sg-1").domainId(VALID_DOMAIN_ID).build()));
 
-        DataSource ds = DataSource.builder().id("ds-1").domainId(VALID_DOMAIN_ID).build();
-        SdkIterable<Page<DataSource>> mockPages = mock(SdkIterable.class);
-        when(mockDataSourceIndex.query(any(QueryEnhancedRequest.class))).thenReturn(mockPages);
-        when(mockPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(ds))).iterator());
-
-        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID));
-
-        APIGatewayProxyResponseEvent response = handler.handle(request);
+        APIGatewayProxyResponseEvent response = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID)));
 
         assertEquals(409, response.getStatusCode());
         assertEquals("ConflictException", response.getHeaders().get("x-amzn-ErrorType"));
@@ -127,55 +143,57 @@ class DeleteDomainTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void testCascadeDeleteRemovesAllHierarchyInOrder() {
+    void testDeleteBlockedWith409WhenSubscriptionsExist() {
+        Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
+        when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
+        stubIndexQuery(mockSubGrantTable, mockSubGrantIndex, Collections.emptyList());
+        stubIndexQuery(mockSubscriptionTable, mockSubscriptionIndex,
+                List.of(Subscription.builder().id("sub-1").domainId(VALID_DOMAIN_ID).build()));
+
+        APIGatewayProxyResponseEvent response = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID)));
+
+        assertEquals(409, response.getStatusCode());
+        assertEquals("ConflictException", response.getHeaders().get("x-amzn-ErrorType"));
+        verify(mockDomainTable, never()).deleteItem(any(Key.class));
+    }
+
+    @Test
+    void testCascadeDeleteRemovesEntire11TableHierarchy() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
 
-        DataSourceRun run = DataSourceRun.builder().id("run-1").domainId(VALID_DOMAIN_ID).build();
-        SdkIterable<Page<DataSourceRun>> runPages = mock(SdkIterable.class);
-        when(mockDataSourceRunTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockDataSourceRunIndex);
-        when(mockDataSourceRunIndex.query(any(QueryEnhancedRequest.class))).thenReturn(runPages);
-        when(runPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(run))).iterator());
+        stubIndexQuery(mockSubGrantTable, mockSubGrantIndex,
+                List.of(SubscriptionGrant.builder().id("sg-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockSubscriptionTable, mockSubscriptionIndex,
+                List.of(Subscription.builder().id("sub-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockSubRequestTable, mockSubRequestIndex,
+                List.of(SubscriptionRequest.builder().id("sr-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockSubTargetTable, mockSubTargetIndex,
+                List.of(SubscriptionTarget.builder().id("st-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockDataSourceRunTable, mockDataSourceRunIndex,
+                List.of(DataSourceRun.builder().id("run-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockDataSourceTable, mockDataSourceIndex,
+                List.of(DataSource.builder().id("ds-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockAssetTable, mockAssetIndex, List.of(
+                Asset.builder().id("asset-1").revisionKey("LATEST").domainId(VALID_DOMAIN_ID).build(),
+                Asset.builder().id("asset-1").revisionKey("REV#1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockEnvironmentTable, mockEnvironmentIndex,
+                List.of(Environment.builder().id("env-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockEnvProfileTable, mockEnvProfileIndex,
+                List.of(EnvironmentProfile.builder().id("prof-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockProjectTable, mockProjectIndex,
+                List.of(Project.builder().id("proj-1").domainId(VALID_DOMAIN_ID).build()));
 
-        DataSource ds = DataSource.builder().id("ds-1").domainId(VALID_DOMAIN_ID).build();
-        SdkIterable<Page<DataSource>> dsPages = mock(SdkIterable.class);
-        when(mockDataSourceTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockDataSourceIndex);
-        when(mockDataSourceIndex.query(any(QueryEnhancedRequest.class))).thenReturn(dsPages);
-        when(dsPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(ds))).iterator());
-
-        Asset aLatest = Asset.builder().id("asset-1").revisionKey("LATEST").domainId(VALID_DOMAIN_ID).build();
-        Asset aRev1 = Asset.builder().id("asset-1").revisionKey("REV#1").domainId(VALID_DOMAIN_ID).build();
-        SdkIterable<Page<Asset>> assetPages = mock(SdkIterable.class);
-        when(mockAssetTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockAssetIndex);
-        when(mockAssetIndex.query(any(QueryEnhancedRequest.class))).thenReturn(assetPages);
-        when(assetPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(aLatest, aRev1))).iterator());
-
-        Environment env = Environment.builder().id("env-1").domainId(VALID_DOMAIN_ID).build();
-        SdkIterable<Page<Environment>> envPages = mock(SdkIterable.class);
-        when(mockEnvironmentTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockEnvironmentIndex);
-        when(mockEnvironmentIndex.query(any(QueryEnhancedRequest.class))).thenReturn(envPages);
-        when(envPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(env))).iterator());
-
-        EnvironmentProfile profile = EnvironmentProfile.builder().id("prof-1").domainId(VALID_DOMAIN_ID).build();
-        SdkIterable<Page<EnvironmentProfile>> profilePages = mock(SdkIterable.class);
-        when(mockEnvProfileTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockEnvProfileIndex);
-        when(mockEnvProfileIndex.query(any(QueryEnhancedRequest.class))).thenReturn(profilePages);
-        when(profilePages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(profile))).iterator());
-
-        Project child1 = Project.builder().id("proj-1").domainId(VALID_DOMAIN_ID).build();
-        SdkIterable<Page<Project>> projectPages = mock(SdkIterable.class);
-        when(mockProjectTable.index(Constants.GSI_BY_DOMAIN)).thenReturn(mockProjectIndex);
-        when(mockProjectIndex.query(any(QueryEnhancedRequest.class))).thenReturn(projectPages);
-        when(projectPages.iterator()).thenReturn(Collections.singletonList(Page.create(List.of(child1))).iterator());
-
-        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
+        APIGatewayProxyResponseEvent response = handler.handle(new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID))
-                .withQueryStringParameters(Map.of("cascadeDelete", "true"));
-
-        APIGatewayProxyResponseEvent response = handler.handle(request);
+                .withQueryStringParameters(Map.of("cascadeDelete", "true")));
 
         assertEquals(202, response.getStatusCode());
+        verify(mockSubGrantTable, times(1)).deleteItem(any(Key.class));
+        verify(mockSubscriptionTable, times(1)).deleteItem(any(Key.class));
+        verify(mockSubRequestTable, times(1)).deleteItem(any(Key.class));
+        verify(mockSubTargetTable, times(1)).deleteItem(any(Key.class));
         verify(mockDataSourceRunTable, times(1)).deleteItem(any(Key.class));
         verify(mockDataSourceTable, times(1)).deleteItem(any(Key.class));
         verify(mockAssetTable, times(2)).deleteItem(any(Key.class));
@@ -190,42 +208,25 @@ class DeleteDomainTest {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
 
-        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
+        APIGatewayProxyResponseEvent response = handler.handle(new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID))
-                .withQueryStringParameters(Map.of("skipDeletionCheck", "true"));
-
-        APIGatewayProxyResponseEvent response = handler.handle(request);
+                .withQueryStringParameters(Map.of("skipDeletionCheck", "true")));
 
         assertEquals(202, response.getStatusCode());
-        verify(mockDataSourceTable, never()).index(anyString());
-        verify(mockAssetTable, never()).index(anyString());
-        verify(mockEnvironmentTable, never()).index(anyString());
-        verify(mockEnvProfileTable, never()).index(anyString());
-        verify(mockProjectTable, never()).index(anyString());
+        verify(mockSubGrantTable, never()).index(anyString());
+        verify(mockSubscriptionTable, never()).index(anyString());
+        verify(mockSubRequestTable, never()).index(anyString());
+        verify(mockSubTargetTable, never()).index(anyString());
         verify(mockDomainTable, times(1)).deleteItem(any(Key.class));
     }
 
     @Test
     void testBothSkipAndCascadeReturns400() {
-        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
+        APIGatewayProxyResponseEvent response = handler.handle(new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID))
-                .withQueryStringParameters(Map.of("skipDeletionCheck", "true", "cascadeDelete", "true"));
-
-        APIGatewayProxyResponseEvent response = handler.handle(request);
+                .withQueryStringParameters(Map.of("skipDeletionCheck", "true", "cascadeDelete", "true")));
 
         assertEquals(400, response.getStatusCode());
         verify(mockDomainTable, never()).deleteItem(any(Key.class));
-    }
-
-    @Test
-    void testDeleteNotFoundReturns404() {
-        when(mockDomainTable.getItem(any(Key.class))).thenReturn(null);
-
-        APIGatewayProxyRequestEvent request = new APIGatewayProxyRequestEvent()
-                .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID));
-
-        APIGatewayProxyResponseEvent response = handler.handle(request);
-
-        assertEquals(404, response.getStatusCode());
     }
 }

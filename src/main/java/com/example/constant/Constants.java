@@ -6,7 +6,14 @@ public class Constants {
     public static final String GSI_BY_PROFILE = "by-profile";
     public static final String GSI_BY_ENVIRONMENT = "by-environment";
     public static final String GSI_BY_EXTERNAL_ID = "by-external-id";
+    public static final String GSI_BY_LISTING_ID = "by-listing-id";
     public static final String GSI_BY_DATA_SOURCE = "by-data-source";
+    public static final String GSI_BY_APPROVER_PROJECT = "by-approver-project";
+    public static final String GSI_BY_REQUESTER_PROJECT = "by-requester-project";
+    public static final String GSI_BY_OWNING_PROJECT = "by-owning-project";
+    public static final String GSI_BY_LISTING = "by-listing";
+    public static final String GSI_BY_SUBSCRIPTION = "by-subscription";
+    public static final String GSI_BY_TARGET = "by-target";
 
     public static final String IAM_ROLE_ARN_REGEX = "^arn:aws[^:]*:iam::\\d{12}:(role|role/service-role)/[\\w+=,.@-]*$";
     public static final String AWS_ACCOUNT_ID_REGEX = "^\\d{12}$";
@@ -25,12 +32,21 @@ public class Constants {
     public static final String BLUEPRINT_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final String ASSET_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int ASSET_ID_LENGTH = 36;
+    public static final String LISTING_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int LISTING_ID_LENGTH = 36;
     public static final String DATA_SOURCE_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int DATA_SOURCE_ID_LENGTH = 36;
     public static final String DATA_SOURCE_RUN_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int DATA_SOURCE_RUN_ID_LENGTH = 36;
     public static final String CONNECTION_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final String SUBSCRIPTION_TARGET_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final int SUBSCRIPTION_TARGET_ID_LENGTH = 36;
+    public static final String SUBSCRIPTION_REQUEST_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final int SUBSCRIPTION_REQUEST_ID_LENGTH = 36;
+    public static final String SUBSCRIPTION_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final int SUBSCRIPTION_ID_LENGTH = 36;
+    public static final String SUBSCRIPTION_GRANT_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final int SUBSCRIPTION_GRANT_ID_LENGTH = 36;
     public static final String POSITIVE_INTEGER_REGEX = "^[1-9]\\d*$";
 
     public static final String ASSET_REVISION_LATEST = "LATEST";

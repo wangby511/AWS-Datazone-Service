@@ -161,6 +161,7 @@ public class StartDataSourceRun implements RouteHandler {
                                 .formsOutput(dataSource.getAssetFormsOutput())
                                 .readOnlyFormsOutput(readOnlyForms)
                                 .listing(listing)
+                                .listingId(listing != null ? listing.getListingId() : null)
                                 .createdAt(now)
                                 .createdBy("DATA_SOURCE:" + dataSource.getId())
                                 .firstRevisionCreatedAt(now)
@@ -202,6 +203,7 @@ public class StartDataSourceRun implements RouteHandler {
                                 .description(input.getDescription() != null ? input.getDescription() : existingLatest.getDescription())
                                 .readOnlyFormsOutput(readOnlyForms != null ? readOnlyForms : existingLatest.getReadOnlyFormsOutput())
                                 .listing(listing)
+                                .listingId(listing != null ? listing.getListingId() : existingLatest.getListingId())
                                 .createdAt(now)
                                 .createdBy("DATA_SOURCE:" + dataSource.getId())
                                 .build();

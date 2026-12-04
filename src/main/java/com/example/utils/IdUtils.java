@@ -48,6 +48,22 @@ public class IdUtils {
         return generateRandomId(Constants.DATA_SOURCE_RUN_ID_LENGTH);
     }
 
+    public static String generateSubscriptionTargetId() {
+        return generateRandomId(Constants.SUBSCRIPTION_TARGET_ID_LENGTH);
+    }
+
+    public static String generateSubscriptionRequestId() {
+        return generateRandomId(Constants.SUBSCRIPTION_REQUEST_ID_LENGTH);
+    }
+
+    public static String generateSubscriptionId() {
+        return generateRandomId(Constants.SUBSCRIPTION_ID_LENGTH);
+    }
+
+    public static String generateSubscriptionGrantId() {
+        return generateRandomId(Constants.SUBSCRIPTION_GRANT_ID_LENGTH);
+    }
+
     public static String buildAssetRevisionKey(String revision) {
         return Constants.ASSET_REVISION_PREFIX + revision;
     }

@@ -9,9 +9,13 @@ import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
+import com.example.model.SubscriptionGrant;
+import com.example.model.SubscriptionGrant.SubscribedAsset;
+import com.example.model.SubscriptionTarget;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.EnvironmentStatus;
 import com.example.model.StatusEnums.ProjectStatus;
+import com.example.model.StatusEnums.SubscriptionGrantStatus;
 import com.example.utils.PaginationUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -54,6 +58,14 @@ class EnvironmentHandlersTest {
     private DynamoDbTable<DataSource> mockDataSourceTable;
     @Mock
     private DynamoDbIndex<DataSource> mockDataSourceEnvIndex;
+    @Mock
+    private DynamoDbTable<SubscriptionTarget> mockSubTargetTable;
+    @Mock
+    private DynamoDbIndex<SubscriptionTarget> mockSubTargetEnvIndex;
+    @Mock
+    private DynamoDbTable<SubscriptionGrant> mockSubGrantTable;
+    @Mock
+    private DynamoDbIndex<SubscriptionGrant> mockSubGrantEnvIndex;
 
     private final ObjectMapper mapper = EnvironmentDispatcher.createDefaultObjectMapper();
 
@@ -306,28 +318,82 @@ class EnvironmentHandlersTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void testDeleteEnvironmentBlockedWhenDataSourcesExistAndSucceedsWhenEmpty() {
-        DeleteEnvironment handler = new DeleteEnvironment(mockEnvTable, mockDataSourceTable, mapper);
+    void testDeleteEnvironmentBlockedByDataSourceTargetOrGrantAndSucceedsWhenEmpty() {
+        DeleteEnvironment handler = new DeleteEnvironment(
+                mockEnvTable, mockDataSourceTable, mockSubTargetTable, mockSubGrantTable, mapper);
 
         when(mockEnvTable.getItem(any(Key.class)))
                 .thenReturn(Environment.builder().id(ENV_ID).domainId(DOMAIN_ID).build());
         when(mockDataSourceTable.index(Constants.GSI_BY_ENVIRONMENT)).thenReturn(mockDataSourceEnvIndex);
 
         // Blocked by DataSource -> 409
-        SdkIterable<Page<DataSource>> nonEmpty = mock(SdkIterable.class);
-        when(mockDataSourceEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(nonEmpty);
-        when(nonEmpty.iterator()).thenReturn(Collections.singletonList(
+        SdkIterable<Page<DataSource>> nonEmptyDs = mock(SdkIterable.class);
+        when(mockDataSourceEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(nonEmptyDs);
+        when(nonEmptyDs.iterator()).thenReturn(Collections.singletonList(
                 Page.create(List.of(DataSource.builder().id("ds-1").environmentId(ENV_ID).build()))).iterator());
 
-        APIGatewayProxyResponseEvent blocked = handler.handle(new APIGatewayProxyRequestEvent()
+        APIGatewayProxyResponseEvent blockedByDs = handler.handle(new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", ENV_ID)));
-        assertEquals(409, blocked.getStatusCode());
+        assertEquals(409, blockedByDs.getStatusCode());
         verify(mockEnvTable, never()).deleteItem(any(Key.class));
 
-        // No DataSources -> 204
-        SdkIterable<Page<DataSource>> empty = mock(SdkIterable.class);
-        when(mockDataSourceEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(empty);
-        when(empty.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<DataSource>emptyList())).iterator());
+        // No DataSources, blocked by SubscriptionTarget -> 409
+        SdkIterable<Page<DataSource>> emptyDs = mock(SdkIterable.class);
+        when(mockDataSourceEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(emptyDs);
+        when(emptyDs.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<DataSource>emptyList())).iterator());
+
+        when(mockSubTargetTable.index(Constants.GSI_BY_ENVIRONMENT)).thenReturn(mockSubTargetEnvIndex);
+        SdkIterable<Page<SubscriptionTarget>> nonEmptyTargets = mock(SdkIterable.class);
+        when(mockSubTargetEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(nonEmptyTargets);
+        when(nonEmptyTargets.iterator()).thenReturn(Collections.singletonList(
+                Page.create(List.of(SubscriptionTarget.builder().id("st-1").environmentId(ENV_ID).build()))).iterator());
+
+        APIGatewayProxyResponseEvent blockedByTarget = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", ENV_ID)));
+        assertEquals(409, blockedByTarget.getStatusCode());
+        verify(mockEnvTable, never()).deleteItem(any(Key.class));
+
+        // No DataSources/Targets, blocked by active SubscriptionGrant -> 409
+        SdkIterable<Page<DataSource>> emptyDs2 = mock(SdkIterable.class);
+        when(mockDataSourceEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(emptyDs2);
+        when(emptyDs2.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<DataSource>emptyList())).iterator());
+
+        SdkIterable<Page<SubscriptionTarget>> emptyTargets = mock(SdkIterable.class);
+        when(mockSubTargetEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(emptyTargets);
+        when(emptyTargets.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<SubscriptionTarget>emptyList())).iterator());
+
+        when(mockSubGrantTable.index(Constants.GSI_BY_ENVIRONMENT)).thenReturn(mockSubGrantEnvIndex);
+        SdkIterable<Page<SubscriptionGrant>> activeGrants = mock(SdkIterable.class);
+        when(mockSubGrantEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(activeGrants);
+        when(activeGrants.iterator()).thenReturn(Collections.singletonList(
+                Page.create(List.of(SubscriptionGrant.builder()
+                        .id("sg-1")
+                        .environmentId(ENV_ID)
+                        .assets(List.of(SubscribedAsset.builder().assetId("asset-1").status(SubscriptionGrantStatus.GRANTED).build()))
+                        .build()))).iterator());
+
+        APIGatewayProxyResponseEvent blockedByGrant = handler.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", ENV_ID)));
+        assertEquals(409, blockedByGrant.getStatusCode());
+        verify(mockEnvTable, never()).deleteItem(any(Key.class));
+
+        // Only REVOKED grant remains -> 204
+        SdkIterable<Page<DataSource>> emptyDs3 = mock(SdkIterable.class);
+        when(mockDataSourceEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(emptyDs3);
+        when(emptyDs3.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<DataSource>emptyList())).iterator());
+
+        SdkIterable<Page<SubscriptionTarget>> emptyTargets2 = mock(SdkIterable.class);
+        when(mockSubTargetEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(emptyTargets2);
+        when(emptyTargets2.iterator()).thenReturn(Collections.singletonList(Page.create(Collections.<SubscriptionTarget>emptyList())).iterator());
+
+        SdkIterable<Page<SubscriptionGrant>> revokedGrants = mock(SdkIterable.class);
+        when(mockSubGrantEnvIndex.query(any(QueryEnhancedRequest.class))).thenReturn(revokedGrants);
+        when(revokedGrants.iterator()).thenReturn(Collections.singletonList(
+                Page.create(List.of(SubscriptionGrant.builder()
+                        .id("sg-1")
+                        .environmentId(ENV_ID)
+                        .assets(List.of(SubscribedAsset.builder().assetId("asset-1").status(SubscriptionGrantStatus.REVOKED).build()))
+                        .build()))).iterator());
 
         APIGatewayProxyResponseEvent resp = handler.handle(new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", ENV_ID)));

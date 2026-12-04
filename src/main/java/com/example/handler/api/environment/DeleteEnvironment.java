@@ -6,6 +6,10 @@ import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.DataSource;
 import com.example.model.Environment;
+import com.example.model.StatusEnums.SubscriptionGrantStatus;
+import com.example.model.SubscriptionGrant;
+import com.example.model.SubscriptionGrant.SubscribedAsset;
+import com.example.model.SubscriptionTarget;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -19,14 +23,20 @@ public class DeleteEnvironment implements RouteHandler {
 
     private final DynamoDbTable<Environment> environmentTable;
     private final DynamoDbTable<DataSource> dataSourceTable;
+    private final DynamoDbTable<SubscriptionTarget> subscriptionTargetTable;
+    private final DynamoDbTable<SubscriptionGrant> subscriptionGrantTable;
     private final ObjectMapper mapper;
 
     public DeleteEnvironment(
             DynamoDbTable<Environment> environmentTable,
             DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
             ObjectMapper mapper) {
         this.environmentTable = environmentTable;
         this.dataSourceTable = dataSourceTable;
+        this.subscriptionTargetTable = subscriptionTargetTable;
+        this.subscriptionGrantTable = subscriptionGrantTable;
         this.mapper = mapper;
     }
 
@@ -53,15 +63,31 @@ public class DeleteEnvironment implements RouteHandler {
                 return ResponseUtils.notFoundError("Environment not found in this domain.", mapper);
             }
 
-            // Cross-resource check: cannot delete an Environment while DataSources still depend on it
-            QueryEnhancedRequest dsCheck = QueryEnhancedRequest.builder()
+            QueryEnhancedRequest byEnv = QueryEnhancedRequest.builder()
                     .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(identifier).build()))
                     .limit(1)
                     .build();
-            var dsIter = dataSourceTable.index(Constants.GSI_BY_ENVIRONMENT).query(dsCheck).iterator();
+
+            // Cross-resource check 1: cannot delete Environment while DataSources still exist
+            var dsIter = dataSourceTable.index(Constants.GSI_BY_ENVIRONMENT).query(byEnv).iterator();
             if (dsIter.hasNext() && !dsIter.next().items().isEmpty()) {
                 return ResponseUtils.conflictError(
                         "Environment cannot be deleted while data sources still exist. Delete data sources first.", mapper);
+            }
+
+            // Cross-resource check 2: cannot delete Environment while SubscriptionTargets still exist
+            var targetIter = subscriptionTargetTable.index(Constants.GSI_BY_ENVIRONMENT).query(byEnv).iterator();
+            if (targetIter.hasNext() && !targetIter.next().items().isEmpty()) {
+                return ResponseUtils.conflictError(
+                        "Environment cannot be deleted while subscription targets still exist. Delete subscription targets first.",
+                        mapper);
+            }
+
+            // Cross-resource check 3: cannot delete Environment while active (non-REVOKED) SubscriptionGrants exist
+            if (hasActiveGrants(identifier)) {
+                return ResponseUtils.conflictError(
+                        "Environment cannot be deleted while active subscription grants exist. Revoke or delete active grants first.",
+                        mapper);
             }
 
             environmentTable.deleteItem(Key.builder().partitionValue(identifier).build());
@@ -70,5 +96,23 @@ public class DeleteEnvironment implements RouteHandler {
         } catch (Exception e) {
             return ResponseUtils.internalError("Error deleting environment: " + e.getMessage(), mapper);
         }
+    }
+
+    private boolean hasActiveGrants(String envId) {
+        QueryEnhancedRequest allByEnv = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(envId).build()))
+                .build();
+        for (var page : subscriptionGrantTable.index(Constants.GSI_BY_ENVIRONMENT).query(allByEnv)) {
+            for (SubscriptionGrant grant : page.items()) {
+                if (grant.getAssets() != null) {
+                    for (SubscribedAsset asset : grant.getAssets()) {
+                        if (asset.getStatus() != SubscriptionGrantStatus.REVOKED) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
     }
 }
