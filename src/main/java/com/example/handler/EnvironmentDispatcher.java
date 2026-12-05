@@ -12,6 +12,7 @@ import com.example.handler.api.environment.*;
 import com.example.handler.api.environmentprofile.*;
 import com.example.handler.api.project.*;
 import com.example.handler.api.subscription.*;
+import com.example.handler.api.userprofile.*;
 import com.example.model.Asset;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
@@ -23,6 +24,7 @@ import com.example.model.Subscription;
 import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionRequest;
 import com.example.model.SubscriptionTarget;
+import com.example.model.UserProfile;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -67,10 +69,12 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 System.getenv("SUBSCRIPTION_TABLE_NAME"), TableSchema.fromBean(Subscription.class));
         DynamoDbTable<SubscriptionGrant> subscriptionGrantTable = enhancedClient.table(
                 System.getenv("SUBSCRIPTION_GRANT_TABLE_NAME"), TableSchema.fromBean(SubscriptionGrant.class));
+        DynamoDbTable<UserProfile> userProfileTable = enhancedClient.table(
+                System.getenv("USER_PROFILE_TABLE_NAME"), TableSchema.fromBean(UserProfile.class));
 
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
-                subscriptionTable, subscriptionGrantTable, objectMapper);
+                subscriptionTable, subscriptionGrantTable, userProfileTable, objectMapper);
     }
 
     public EnvironmentDispatcher(
@@ -85,11 +89,12 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
             DynamoDbTable<Subscription> subscriptionTable,
             DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
+            DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
-                subscriptionTable, subscriptionGrantTable, objectMapper);
+                subscriptionTable, subscriptionGrantTable, userProfileTable, objectMapper);
     }
 
     public static ObjectMapper createDefaultObjectMapper() {
@@ -119,6 +124,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
             DynamoDbTable<Subscription> subscriptionTable,
             DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
+            DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
 
         // Domain API (/v2/domains)
@@ -129,7 +135,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}", "DELETE",
                 new DeleteDomain(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                         dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
-                        subscriptionTable, subscriptionGrantTable, mapper));
+                        subscriptionTable, subscriptionGrantTable, userProfileTable, mapper));
 
         // Project API (/v2/domains/{domainIdentifier}/projects)
         register("/v2/domains/{domainIdentifier}/projects", "POST", new CreateProject(projTable, domainTable, mapper));
@@ -246,6 +252,16 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 new DeleteSubscriptionGrant(subscriptionGrantTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-grants/{identifier}/status/{assetIdentifier}", "PATCH",
                 new UpdateSubscriptionGrantStatus(subscriptionGrantTable, mapper));
+
+        // UserProfile API (/v2/domains/{domainIdentifier}/user-profiles)
+        register("/v2/domains/{domainIdentifier}/user-profiles", "POST",
+                new CreateUserProfile(userProfileTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/user-profiles/{userIdentifier}", "GET",
+                new GetUserProfile(userProfileTable, mapper));
+        register("/v2/domains/{domainIdentifier}/user-profiles/{userIdentifier}", "PUT",
+                new UpdateUserProfile(userProfileTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/search-user-profiles", "POST",
+                new SearchUserProfiles(userProfileTable, domainTable, mapper));
     }
 
     @Override

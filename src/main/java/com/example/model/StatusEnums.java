@@ -176,4 +176,32 @@ public class StatusEnums {
         GRANT_AND_REVOKE_FAILED,
         INACCESSIBLE
     }
+
+    /**
+     * UserProfile 创建/搜索时的用户类型（对齐 AWS DataZone UserType）。
+     */
+    public static enum UserType {
+        IAM_USER,
+        IAM_ROLE,
+        SSO_USER,
+        IAM_ROLE_SESSION
+    }
+
+    /**
+     * UserProfile 实体类型（对齐 AWS DataZone UserProfileType）。
+     */
+    public static enum UserProfileType {
+        IAM,
+        SSO
+    }
+
+    /**
+     * UserProfile 状态（对齐 AWS DataZone UserProfileStatus）。
+     */
+    public static enum UserProfileStatus {
+        ASSIGNED,
+        NOT_ASSIGNED,
+        ACTIVATED,
+        DEACTIVATED
+    }
 }

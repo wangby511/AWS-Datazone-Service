@@ -64,6 +64,17 @@ public class IdUtils {
         return generateRandomId(Constants.SUBSCRIPTION_GRANT_ID_LENGTH);
     }
 
+    public static String generateUserProfileId() {
+        return generateRandomId(Constants.USER_PROFILE_ID_LENGTH);
+    }
+
+    public static String buildUserKey(String domainId, String userIdentifier) {
+        if (userIdentifier == null || userIdentifier.isBlank()) {
+            return null;
+        }
+        return domainId + "#" + userIdentifier.trim();
+    }
+
     public static String buildAssetRevisionKey(String revision) {
         return Constants.ASSET_REVISION_PREFIX + revision;
     }

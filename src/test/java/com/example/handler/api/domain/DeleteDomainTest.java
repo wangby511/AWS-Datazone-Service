@@ -16,6 +16,7 @@ import com.example.model.Subscription;
 import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionRequest;
 import com.example.model.SubscriptionTarget;
+import com.example.model.UserProfile;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -83,6 +84,10 @@ class DeleteDomainTest {
     private DynamoDbTable<SubscriptionGrant> mockSubGrantTable;
     @Mock
     private DynamoDbIndex<SubscriptionGrant> mockSubGrantIndex;
+    @Mock
+    private DynamoDbTable<UserProfile> mockUserProfileTable;
+    @Mock
+    private DynamoDbIndex<UserProfile> mockUserProfileIndex;
 
     private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private DeleteDomain handler;
@@ -94,7 +99,8 @@ class DeleteDomainTest {
         handler = new DeleteDomain(
                 mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
                 mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
-                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable, objectMapper);
+                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
+                mockUserProfileTable, objectMapper);
     }
 
     @SuppressWarnings("unchecked")
@@ -118,12 +124,15 @@ class DeleteDomainTest {
         stubIndexQuery(mockEnvironmentTable, mockEnvironmentIndex, Collections.emptyList());
         stubIndexQuery(mockEnvProfileTable, mockEnvProfileIndex, Collections.emptyList());
         stubIndexQuery(mockProjectTable, mockProjectIndex, Collections.emptyList());
+        stubIndexQuery(mockUserProfileTable, mockUserProfileIndex,
+                List.of(UserProfile.builder().id("u-1").domainId(VALID_DOMAIN_ID).build()));
 
         APIGatewayProxyResponseEvent response = handler.handle(new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID)));
 
         assertEquals(202, response.getStatusCode());
         assertTrue(response.getBody().contains("DELETING"));
+        verify(mockUserProfileTable, times(1)).deleteItem(Key.builder().partitionValue("u-1").build());
         verify(mockDomainTable, times(1)).deleteItem(any(Key.class));
     }
 
@@ -159,7 +168,7 @@ class DeleteDomainTest {
     }
 
     @Test
-    void testCascadeDeleteRemovesEntire11TableHierarchy() {
+    void testCascadeDeleteRemovesEntire12TableHierarchy() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
 
@@ -184,6 +193,8 @@ class DeleteDomainTest {
                 List.of(EnvironmentProfile.builder().id("prof-1").domainId(VALID_DOMAIN_ID).build()));
         stubIndexQuery(mockProjectTable, mockProjectIndex,
                 List.of(Project.builder().id("proj-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockUserProfileTable, mockUserProfileIndex,
+                List.of(UserProfile.builder().id("u1").domainId(VALID_DOMAIN_ID).build()));
 
         APIGatewayProxyResponseEvent response = handler.handle(new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID))
@@ -200,6 +211,7 @@ class DeleteDomainTest {
         verify(mockEnvironmentTable, times(1)).deleteItem(any(Key.class));
         verify(mockEnvProfileTable, times(1)).deleteItem(any(Key.class));
         verify(mockProjectTable, times(1)).deleteItem(any(Key.class));
+        verify(mockUserProfileTable, times(1)).deleteItem(any(Key.class));
         verify(mockDomainTable, times(1)).deleteItem(any(Key.class));
     }
 

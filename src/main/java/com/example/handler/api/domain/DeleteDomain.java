@@ -16,6 +16,7 @@ import com.example.model.Subscription;
 import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionRequest;
 import com.example.model.SubscriptionTarget;
+import com.example.model.UserProfile;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -38,6 +39,7 @@ public class DeleteDomain implements RouteHandler {
     private final DynamoDbTable<SubscriptionRequest> subscriptionRequestTable;
     private final DynamoDbTable<Subscription> subscriptionTable;
     private final DynamoDbTable<SubscriptionGrant> subscriptionGrantTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public DeleteDomain(
@@ -52,6 +54,7 @@ public class DeleteDomain implements RouteHandler {
             DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
             DynamoDbTable<Subscription> subscriptionTable,
             DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
+            DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
         this.domainTable = domainTable;
         this.projectTable = projectTable;
@@ -64,6 +67,7 @@ public class DeleteDomain implements RouteHandler {
         this.subscriptionRequestTable = subscriptionRequestTable;
         this.subscriptionTable = subscriptionTable;
         this.subscriptionGrantTable = subscriptionGrantTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -167,6 +171,11 @@ public class DeleteDomain implements RouteHandler {
                             projectTable.deleteItem(Key.builder().partitionValue(project.getId()).build());
                         }
                     }
+                    for (var page : userProfileTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (UserProfile profile : page.items()) {
+                            userProfileTable.deleteItem(Key.builder().partitionValue(profile.getId()).build());
+                        }
+                    }
                 } else {
                     QueryEnhancedRequest checkOne = QueryEnhancedRequest.builder()
                             .queryConditional(byDomain)
@@ -207,6 +216,15 @@ public class DeleteDomain implements RouteHandler {
                     }
                     if (hasAny(projectTable, checkOne)) {
                         return conflict("projects");
+                    }
+                    // Auto-clean domain UserProfiles when deleting an empty domain
+                    QueryEnhancedRequest allUsersInDomain = QueryEnhancedRequest.builder()
+                            .queryConditional(byDomain)
+                            .build();
+                    for (var page : userProfileTable.index(Constants.GSI_BY_DOMAIN).query(allUsersInDomain)) {
+                        for (UserProfile profile : page.items()) {
+                            userProfileTable.deleteItem(Key.builder().partitionValue(profile.getId()).build());
+                        }
                     }
                 }
             }

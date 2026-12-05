@@ -18,7 +18,8 @@ use aws.protocols#restJson1
         "X-Amz-Date",
         "Authorization",
         "X-Api-Key",
-        "X-Amz-Security-Token"
+        "X-Amz-Security-Token",
+        "x-datazone-user-id"
     ],
     additionalExposedHeaders: [
         "x-amzn-ErrorType",
@@ -108,9 +109,16 @@ service DataZoneService {
         GetSubscriptionGrant
         DeleteSubscriptionGrant
         UpdateSubscriptionGrantStatus
+
+        // UserProfile (4)
+        CreateUserProfile
+        GetUserProfile
+        UpdateUserProfile
+        SearchUserProfiles
     ]
     errors: [
         ValidationException
+        AccessDeniedException
         ResourceNotFoundException
         ConflictException
         InternalServerException
@@ -135,6 +143,14 @@ map StringMap {
 @error("client")
 @httpError(400)
 structure ValidationException {
+    code: String
+    @required
+    message: String
+}
+
+@error("client")
+@httpError(403)
+structure AccessDeniedException {
     code: String
     @required
     message: String

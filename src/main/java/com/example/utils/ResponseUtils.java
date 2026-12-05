@@ -11,6 +11,7 @@ import java.util.Map;
 public class ResponseUtils {
 
     public static final String ERR_VALIDATION = "ValidationException";
+    public static final String ERR_ACCESS_DENIED = "AccessDeniedException";
     public static final String ERR_NOT_FOUND = "ResourceNotFoundException";
     public static final String ERR_CONFLICT = "ConflictException";
     public static final String ERR_INTERNAL = "InternalServerException";
@@ -58,6 +59,10 @@ public class ResponseUtils {
 
     public static APIGatewayProxyResponseEvent validationError(String message, ObjectMapper mapper) {
         return error(400, ERR_VALIDATION, message, mapper);
+    }
+
+    public static APIGatewayProxyResponseEvent accessDeniedError(String message, ObjectMapper mapper) {
+        return error(403, ERR_ACCESS_DENIED, message, mapper);
     }
 
     public static APIGatewayProxyResponseEvent notFoundError(String message, ObjectMapper mapper) {
