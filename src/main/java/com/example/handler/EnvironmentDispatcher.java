@@ -8,6 +8,7 @@ import com.example.handler.api.RouteHandler;
 import com.example.handler.api.asset.*;
 import com.example.handler.api.datasource.*;
 import com.example.handler.api.domain.*;
+import com.example.handler.api.domainunit.*;
 import com.example.handler.api.environment.*;
 import com.example.handler.api.environmentprofile.*;
 import com.example.handler.api.membership.*;
@@ -18,6 +19,7 @@ import com.example.model.Asset;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
 import com.example.model.Domain;
+import com.example.model.DomainUnit;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
@@ -75,10 +77,13 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 System.getenv("USER_PROFILE_TABLE_NAME"), TableSchema.fromBean(UserProfile.class));
         DynamoDbTable<ProjectMembership> projectMembershipTable = enhancedClient.table(
                 System.getenv("PROJECT_MEMBERSHIP_TABLE_NAME"), TableSchema.fromBean(ProjectMembership.class));
+        DynamoDbTable<DomainUnit> domainUnitTable = enhancedClient.table(
+                System.getenv("DOMAIN_UNIT_TABLE_NAME"), TableSchema.fromBean(DomainUnit.class));
 
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
-                subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable, objectMapper);
+                subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
+                domainUnitTable, objectMapper);
     }
 
     public EnvironmentDispatcher(
@@ -95,11 +100,13 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<ProjectMembership> projectMembershipTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
             ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
-                subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable, objectMapper);
+                subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
+                domainUnitTable, objectMapper);
     }
 
     public static ObjectMapper createDefaultObjectMapper() {
@@ -131,21 +138,23 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<ProjectMembership> projectMembershipTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
             ObjectMapper mapper) {
 
         // Domain API (/v2/domains)
-        register("/v2/domains", "POST", new CreateDomain(domainTable, mapper));
+        register("/v2/domains", "POST", new CreateDomain(domainTable, domainUnitTable, mapper));
         register("/v2/domains", "GET", new ListDomains(domainTable, mapper));
         register("/v2/domains/{domainIdentifier}", "GET", new GetDomain(domainTable, mapper));
         register("/v2/domains/{domainIdentifier}", "PUT", new UpdateDomain(domainTable, mapper));
         register("/v2/domains/{domainIdentifier}", "DELETE",
                 new DeleteDomain(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                         dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
-                        subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable, mapper));
+                        subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
+                        domainUnitTable, mapper));
 
         // Project & ProjectMembership API
         register("/v2/domains/{domainIdentifier}/projects", "POST",
-                new CreateProject(projTable, domainTable, projectMembershipTable, userProfileTable, mapper));
+                new CreateProject(projTable, domainTable, domainUnitTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/projects", "GET",
                 new ListProjects(projTable, domainTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "GET", new GetProject(projTable, mapper));
@@ -172,6 +181,25 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 new UpdateUserProfile(userProfileTable, domainTable, projectMembershipTable, mapper));
         register("/v2/domains/{domainIdentifier}/search-user-profiles", "POST",
                 new SearchUserProfiles(userProfileTable, domainTable, mapper));
+
+        // DomainUnit & EntityOwner API
+        register("/v2/domains/{domainIdentifier}/domain-units", "POST",
+                new CreateDomainUnit(domainUnitTable, domainTable, userProfileTable, mapper));
+        register("/v2/domains/{domainIdentifier}/domain-units", "GET",
+                new ListDomainUnitsForParent(domainUnitTable, mapper));
+        register("/v2/domains/{domainIdentifier}/domain-units/{identifier}", "GET",
+                new GetDomainUnit(domainUnitTable, mapper));
+        register("/v2/domains/{domainIdentifier}/domain-units/{identifier}", "PUT",
+                new UpdateDomainUnit(domainUnitTable, domainTable, userProfileTable, mapper));
+        register("/v2/domains/{domainIdentifier}/domain-units/{identifier}", "DELETE",
+                new DeleteDomainUnit(domainUnitTable, domainTable, projTable, userProfileTable, mapper));
+
+        register("/v2/domains/{domainIdentifier}/entities/{entityType}/{entityIdentifier}/addOwner", "POST",
+                new AddEntityOwner(domainUnitTable, domainTable, userProfileTable, mapper));
+        register("/v2/domains/{domainIdentifier}/entities/{entityType}/{entityIdentifier}/removeOwner", "POST",
+                new RemoveEntityOwner(domainUnitTable, userProfileTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/entities/{entityType}/{entityIdentifier}/owners", "GET",
+                new ListEntityOwners(domainUnitTable, mapper));
 
         // EnvironmentProfile API
         register("/v2/domains/{domainIdentifier}/environment-profiles", "POST",

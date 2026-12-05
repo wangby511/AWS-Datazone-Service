@@ -6,7 +6,11 @@ import com.example.constant.Constants;
 import com.example.dto.CreateDomainRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
+import com.example.model.DomainUnit;
+import com.example.model.DomainUnit.DomainUnitOwnerProperties;
+import com.example.model.DomainUnit.DomainUnitUserProperties;
 import com.example.model.StatusEnums.DomainStatus;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -14,14 +18,25 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 
 import java.time.Instant;
+import java.util.Collections;
+import java.util.List;
 
 public class CreateDomain implements RouteHandler {
 
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<DomainUnit> domainUnitTable;
     private final ObjectMapper mapper;
 
     public CreateDomain(DynamoDbTable<Domain> domainTable, ObjectMapper mapper) {
+        this(domainTable, null, mapper);
+    }
+
+    public CreateDomain(
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
+            ObjectMapper mapper) {
         this.domainTable = domainTable;
+        this.domainUnitTable = domainUnitTable;
         this.mapper = mapper;
     }
 
@@ -54,7 +69,9 @@ public class CreateDomain implements RouteHandler {
             }
 
             String id = IdUtils.generateDomainId();
+            String rootDomainUnitId = IdUtils.generateDomainUnitId();
             String now = Instant.now().toString();
+            String caller = CallerContextUtils.resolveCallerId(request);
             String domainVersion = (reqBody.getDomainVersion() != null && !reqBody.getDomainVersion().isBlank())
                     ? reqBody.getDomainVersion()
                     : Constants.DEFAULT_DOMAIN_VERSION;
@@ -67,7 +84,7 @@ public class CreateDomain implements RouteHandler {
                     .domainExecutionRole(reqBody.getDomainExecutionRole())
                     .serviceRole(reqBody.getServiceRole())
                     .kmsKeyIdentifier(reqBody.getKmsKeyIdentifier())
-                    .rootDomainUnitId(IdUtils.generateDomainUnitId())
+                    .rootDomainUnitId(rootDomainUnitId)
                     .portalUrl(IdUtils.buildPortalUrl(id))
                     .domainVersion(domainVersion)
                     .status(DomainStatus.AVAILABLE)
@@ -77,6 +94,30 @@ public class CreateDomain implements RouteHandler {
                     .build();
 
             domainTable.putItem(domain);
+
+            // Auto-provision the root DomainUnit record matching domain.rootDomainUnitId
+            if (domainUnitTable != null) {
+                List<DomainUnitOwnerProperties> rootOwners = CallerContextUtils.isSystemCaller(request)
+                        ? Collections.emptyList()
+                        : List.of(DomainUnitOwnerProperties.builder()
+                                .user(DomainUnitUserProperties.builder().userId(caller).build())
+                                .build());
+
+                DomainUnit rootUnit = DomainUnit.builder()
+                        .id(rootDomainUnitId)
+                        .domainId(id)
+                        .name("root")
+                        .description("Root domain unit for domain " + reqBody.getName())
+                        .parentDomainUnitId(null)
+                        .ancestorDomainUnitIds(Collections.emptyList())
+                        .owners(rootOwners)
+                        .createdAt(now)
+                        .createdBy(caller)
+                        .lastUpdatedAt(now)
+                        .lastUpdatedBy(caller)
+                        .build();
+                domainUnitTable.putItem(rootUnit);
+            }
 
             return ResponseUtils.json(201, domain, mapper);
         } catch (Exception e) {

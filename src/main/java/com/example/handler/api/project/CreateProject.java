@@ -6,6 +6,7 @@ import com.example.constant.Constants;
 import com.example.dto.CreateProjectRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
+import com.example.model.DomainUnit;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.ProjectMembership.MemberDetails;
@@ -34,22 +35,25 @@ public class CreateProject implements RouteHandler {
 
     private final DynamoDbTable<Project> projectTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<DomainUnit> domainUnitTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CreateProject(DynamoDbTable<Project> projectTable, DynamoDbTable<Domain> domainTable, ObjectMapper mapper) {
-        this(projectTable, domainTable, null, null, mapper);
+        this(projectTable, domainTable, null, null, null, mapper);
     }
 
     public CreateProject(
             DynamoDbTable<Project> projectTable,
             DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
         this.projectTable = projectTable;
         this.domainTable = domainTable;
+        this.domainUnitTable = domainUnitTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
         this.mapper = mapper;
@@ -101,6 +105,14 @@ public class CreateProject implements RouteHandler {
             String domainUnitId = (reqBody.getDomainUnitId() != null && !reqBody.getDomainUnitId().isBlank())
                     ? reqBody.getDomainUnitId()
                     : domain.getRootDomainUnitId();
+
+            // Cross-resource validation: explicitly supplied domainUnitId must exist in this Domain
+            if (reqBody.getDomainUnitId() != null && !reqBody.getDomainUnitId().isBlank() && domainUnitTable != null) {
+                DomainUnit unit = domainUnitTable.getItem(Key.builder().partitionValue(domainUnitId).build());
+                if (unit == null || !domainIdentifier.equals(unit.getDomainId())) {
+                    return ResponseUtils.notFoundError("Domain unit not found in this domain.", mapper);
+                }
+            }
 
             String caller = CallerContextUtils.resolveCallerId(request);
             String projectId = IdUtils.generateProjectId();

@@ -158,3 +158,150 @@ structure ListProjectMembershipsOutput {
     members: DocumentList
     nextToken: String
 }
+
+// ============================================================
+// DomainUnit API (/v2/domains/{domainIdentifier}/domain-units)
+// ============================================================
+
+@http(method: "POST", uri: "/v2/domains/{domainIdentifier}/domain-units", code: 201)
+operation CreateDomainUnit {
+    input: CreateDomainUnitInput
+    output: DomainUnitOutput
+}
+
+@readonly
+@http(method: "GET", uri: "/v2/domains/{domainIdentifier}/domain-units", code: 200)
+operation ListDomainUnitsForParent {
+    input: ListDomainUnitsForParentInput
+    output: PaginatedListOutput
+}
+
+@readonly
+@http(method: "GET", uri: "/v2/domains/{domainIdentifier}/domain-units/{identifier}", code: 200)
+operation GetDomainUnit {
+    input: DomainScopedIdInput
+    output: DomainUnitOutput
+}
+
+@idempotent
+@http(method: "PUT", uri: "/v2/domains/{domainIdentifier}/domain-units/{identifier}", code: 200)
+operation UpdateDomainUnit {
+    input: UpdateDomainUnitInput
+    output: DomainUnitOutput
+}
+
+@idempotent
+@http(method: "DELETE", uri: "/v2/domains/{domainIdentifier}/domain-units/{identifier}", code: 200)
+operation DeleteDomainUnit {
+    input: DomainScopedIdInput
+    output: EmptyOutput
+}
+
+structure CreateDomainUnitInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @required
+    name: String
+    description: String
+    @required
+    parentDomainUnitIdentifier: String
+    clientToken: String
+}
+
+structure ListDomainUnitsForParentInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @httpQuery("parentDomainUnitIdentifier")
+    @required
+    parentDomainUnitIdentifier: String
+    @httpQuery("maxResults")
+    maxResults: Integer
+    @httpQuery("nextToken")
+    nextToken: String
+}
+
+structure UpdateDomainUnitInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @httpLabel
+    @required
+    identifier: String
+    name: String
+    description: String
+}
+
+structure DomainUnitOutput {
+    id: String
+    domainId: String
+    name: String
+    description: String
+    parentDomainUnitId: String
+    ancestorDomainUnitIds: StringList
+    owners: DocumentList
+    createdAt: String
+    createdBy: String
+    lastUpdatedAt: String
+    lastUpdatedBy: String
+}
+
+// ============================================================
+// EntityOwner API (/v2/domains/{domainIdentifier}/entities/{entityType}/{entityIdentifier}/...)
+// ============================================================
+
+@http(method: "POST", uri: "/v2/domains/{domainIdentifier}/entities/{entityType}/{entityIdentifier}/addOwner", code: 201)
+operation AddEntityOwner {
+    input: EntityOwnerMutationInput
+    output: EmptyOutput
+}
+
+@http(method: "POST", uri: "/v2/domains/{domainIdentifier}/entities/{entityType}/{entityIdentifier}/removeOwner", code: 204)
+operation RemoveEntityOwner {
+    input: EntityOwnerMutationInput
+    output: EmptyOutput
+}
+
+@readonly
+@http(method: "GET", uri: "/v2/domains/{domainIdentifier}/entities/{entityType}/{entityIdentifier}/owners", code: 200)
+operation ListEntityOwners {
+    input: ListEntityOwnersInput
+    output: ListEntityOwnersOutput
+}
+
+structure EntityOwnerMutationInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @httpLabel
+    @required
+    entityType: String
+    @httpLabel
+    @required
+    entityIdentifier: String
+    @required
+    owner: Document
+    clientToken: String
+}
+
+structure ListEntityOwnersInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @httpLabel
+    @required
+    entityType: String
+    @httpLabel
+    @required
+    entityIdentifier: String
+    @httpQuery("maxResults")
+    maxResults: Integer
+    @httpQuery("nextToken")
+    nextToken: String
+}
+
+structure ListEntityOwnersOutput {
+    owners: DocumentList
+    nextToken: String
+}

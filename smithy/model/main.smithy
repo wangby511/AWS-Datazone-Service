@@ -120,6 +120,16 @@ service DataZoneService {
         CreateProjectMembership
         DeleteProjectMembership
         ListProjectMemberships
+
+        // DomainUnit & EntityOwner (8)
+        CreateDomainUnit
+        ListDomainUnitsForParent
+        GetDomainUnit
+        UpdateDomainUnit
+        DeleteDomainUnit
+        AddEntityOwner
+        RemoveEntityOwner
+        ListEntityOwners
     ]
     errors: [
         ValidationException

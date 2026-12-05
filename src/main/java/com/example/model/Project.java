@@ -52,4 +52,9 @@ public class Project {
     public String getDomainId() {
         return domainId;
     }
+
+    @DynamoDbSecondaryPartitionKey(indexNames = Constants.GSI_BY_DOMAIN_UNIT)
+    public String getDomainUnitId() {
+        return domainUnitId;
+    }
 }

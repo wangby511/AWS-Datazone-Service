@@ -14,11 +14,14 @@ public class Constants {
     public static final String GSI_BY_LISTING = "by-listing";
     public static final String GSI_BY_SUBSCRIPTION = "by-subscription";
     public static final String GSI_BY_TARGET = "by-target";
+    public static final String GSI_BY_DOMAIN_UNIT = "by-domain-unit";
     public static final String GSI_BY_USER_KEY = "by-user-key";
     public static final String GSI_BY_MEMBER = "by-member";
+    public static final String GSI_BY_PARENT = "by-parent";
 
     public static final String CALLER_USER_HEADER = "x-datazone-user-id";
     public static final String DEFAULT_SYSTEM_CALLER = "SYSTEM";
+    public static final int MAX_DOMAIN_UNIT_DEPTH = 5;
 
     public static final String IAM_ROLE_ARN_REGEX = "^arn:aws[^:]*:iam::\\d{12}:(role|role/service-role)/[\\w+=,.@-]*$";
     public static final String AWS_ACCOUNT_ID_REGEX = "^\\d{12}$";
@@ -54,6 +57,7 @@ public class Constants {
     public static final int SUBSCRIPTION_GRANT_ID_LENGTH = 36;
     public static final String USER_PROFILE_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int USER_PROFILE_ID_LENGTH = 36;
+    public static final String DOMAIN_UNIT_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final String POSITIVE_INTEGER_REGEX = "^[1-9]\\d*$";
 
     public static final String ASSET_REVISION_LATEST = "LATEST";

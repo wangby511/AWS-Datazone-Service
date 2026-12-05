@@ -2,6 +2,8 @@ package com.example.utils;
 
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.example.constant.Constants;
+import com.example.model.DomainUnit;
+import com.example.model.DomainUnit.DomainUnitOwnerProperties;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.UserDesignation;
 import com.example.model.StatusEnums.UserProfileStatus;
@@ -11,6 +13,7 @@ import software.amazon.awssdk.enhanced.dynamodb.Key;
 import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
 import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -63,7 +66,7 @@ public class AuthorizationUtils {
 
     /**
      * Returns true if a UserProfile is inactive (DEACTIVATED or NOT_ASSIGNED) and therefore
-     * cannot access the domain or be assigned to projects.
+     * cannot access the domain or be assigned to projects/domain units.
      */
     public static boolean isProfileInactive(UserProfile profile) {
         return profile != null
@@ -111,6 +114,65 @@ public class AuthorizationUtils {
                     + " lacks required permission " + allowedDesignations + " on project '" + projectId + "'.";
         }
         return null;
+    }
+
+    /**
+     * Checks cascading DomainUnit ownership: when a DomainUnit (or any of its ancestors) has owners
+     * configured and the caller is non-SYSTEM, the caller MUST be an owner of {@code targetUnit}
+     * or at least one ancestor DomainUnit. Returns {@code null} if authorized, or error string if denied (403).
+     */
+    public static String checkDomainUnitOwnerPermission(
+            APIGatewayProxyRequestEvent request,
+            String domainId,
+            DomainUnit targetUnit,
+            DynamoDbTable<DomainUnit> domainUnitTable,
+            DynamoDbTable<UserProfile> userProfileTable) {
+        if (CallerContextUtils.isSystemCaller(request) || targetUnit == null) {
+            return null;
+        }
+        String caller = CallerContextUtils.resolveExplicitCaller(request);
+        String resolvedUserId = caller;
+        if (userProfileTable != null) {
+            UserProfile profile = resolveUserProfile(userProfileTable, domainId, caller);
+            if (profile != null) {
+                if (isProfileInactive(profile)) {
+                    return "Caller user profile is " + profile.getStatus() + ".";
+                }
+                resolvedUserId = profile.getId();
+            }
+        }
+
+        List<DomainUnit> lineage = new ArrayList<>();
+        lineage.add(targetUnit);
+        if (domainUnitTable != null && targetUnit.getAncestorDomainUnitIds() != null) {
+            for (String ancestorId : targetUnit.getAncestorDomainUnitIds()) {
+                DomainUnit anc = domainUnitTable.getItem(Key.builder().partitionValue(ancestorId).build());
+                if (anc != null && domainId.equals(anc.getDomainId())) {
+                    lineage.add(anc);
+                }
+            }
+        }
+
+        boolean anyOwnerConfigured = false;
+        for (DomainUnit unit : lineage) {
+            if (unit.getOwners() != null && !unit.getOwners().isEmpty()) {
+                anyOwnerConfigured = true;
+                for (DomainUnitOwnerProperties owner : unit.getOwners()) {
+                    if (owner.getUser() != null && owner.getUser().getUserId() != null) {
+                        String ownerId = owner.getUser().getUserId();
+                        if (ownerId.equals(resolvedUserId) || ownerId.equals(caller)) {
+                            return null;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!anyOwnerConfigured) {
+            return null;
+        }
+        return "Access denied: caller '" + caller + "' is not an owner of domain unit '"
+                + targetUnit.getId() + "' or any of its ancestor domain units.";
     }
 
     /**

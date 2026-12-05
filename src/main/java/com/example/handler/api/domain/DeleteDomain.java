@@ -8,6 +8,7 @@ import com.example.model.Asset;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
 import com.example.model.Domain;
+import com.example.model.DomainUnit;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
@@ -42,6 +43,7 @@ public class DeleteDomain implements RouteHandler {
     private final DynamoDbTable<SubscriptionGrant> subscriptionGrantTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final DynamoDbTable<ProjectMembership> projectMembershipTable;
+    private final DynamoDbTable<DomainUnit> domainUnitTable;
     private final ObjectMapper mapper;
 
     public DeleteDomain(
@@ -58,6 +60,7 @@ public class DeleteDomain implements RouteHandler {
             DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<ProjectMembership> projectMembershipTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
             ObjectMapper mapper) {
         this.domainTable = domainTable;
         this.projectTable = projectTable;
@@ -72,6 +75,7 @@ public class DeleteDomain implements RouteHandler {
         this.subscriptionGrantTable = subscriptionGrantTable;
         this.userProfileTable = userProfileTable;
         this.projectMembershipTable = projectMembershipTable;
+        this.domainUnitTable = domainUnitTable;
         this.mapper = mapper;
     }
 
@@ -183,6 +187,11 @@ public class DeleteDomain implements RouteHandler {
                             projectTable.deleteItem(Key.builder().partitionValue(project.getId()).build());
                         }
                     }
+                    for (var page : domainUnitTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (DomainUnit unit : page.items()) {
+                            domainUnitTable.deleteItem(Key.builder().partitionValue(unit.getId()).build());
+                        }
+                    }
                     for (var page : userProfileTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
                         for (UserProfile profile : page.items()) {
                             userProfileTable.deleteItem(Key.builder().partitionValue(profile.getId()).build());
@@ -229,7 +238,13 @@ public class DeleteDomain implements RouteHandler {
                     if (hasAny(projectTable, checkOne)) {
                         return conflict("projects");
                     }
-                    // Auto-clean domain UserProfiles when deleting an empty domain
+                    if (hasNonRootDomainUnits(identifier, existing.getRootDomainUnitId())) {
+                        return conflict("child domain units");
+                    }
+                    // Auto-clean the system-created root DomainUnit and domain UserProfiles when deleting an empty domain
+                    if (existing.getRootDomainUnitId() != null) {
+                        domainUnitTable.deleteItem(Key.builder().partitionValue(existing.getRootDomainUnitId()).build());
+                    }
                     QueryEnhancedRequest allUsersInDomain = QueryEnhancedRequest.builder()
                             .queryConditional(byDomain)
                             .build();
@@ -247,6 +262,20 @@ public class DeleteDomain implements RouteHandler {
         } catch (Exception e) {
             return ResponseUtils.internalError("Error deleting domain: " + e.getMessage(), mapper);
         }
+    }
+
+    private boolean hasNonRootDomainUnits(String domainId, String rootDomainUnitId) {
+        QueryEnhancedRequest req = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(domainId).build()))
+                .build();
+        for (var page : domainUnitTable.index(Constants.GSI_BY_DOMAIN).query(req)) {
+            for (DomainUnit unit : page.items()) {
+                if (rootDomainUnitId == null || !rootDomainUnitId.equals(unit.getId())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private <T> boolean hasAny(DynamoDbTable<T> table, QueryEnhancedRequest req) {

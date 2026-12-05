@@ -8,6 +8,7 @@ import com.example.model.Asset;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
 import com.example.model.Domain;
+import com.example.model.DomainUnit;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
@@ -74,15 +75,27 @@ class EnvironmentDispatcherTest {
     private DynamoDbTable<UserProfile> mockUserProfileTable;
     @Mock
     private DynamoDbTable<ProjectMembership> mockProjectMembershipTable;
+    @Mock
+    private DynamoDbTable<DomainUnit> mockDomainUnitTable;
+
+    private EnvironmentDispatcher createDispatcher() {
+        return new EnvironmentDispatcher(
+                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
+                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
+                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
+                mockUserProfileTable, mockProjectMembershipTable, mockDomainUnitTable,
+                EnvironmentDispatcher.createDefaultObjectMapper());
+    }
 
     @Test
-    void testDynamoDbBeanTableSchemasForAll13Tables() {
+    void testDynamoDbBeanTableSchemasForAll14Tables() {
         TableSchema<Domain> domainSchema = TableSchema.fromBean(Domain.class);
         assertEquals("id", domainSchema.tableMetadata().primaryPartitionKey());
 
         TableSchema<Project> projectSchema = TableSchema.fromBean(Project.class);
         assertEquals("id", projectSchema.tableMetadata().primaryPartitionKey());
         assertEquals("domainId", projectSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("domainUnitId", projectSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN_UNIT));
 
         TableSchema<EnvironmentProfile> profileSchema = TableSchema.fromBean(EnvironmentProfile.class);
         assertEquals("id", profileSchema.tableMetadata().primaryPartitionKey());
@@ -130,16 +143,21 @@ class EnvironmentDispatcherTest {
         assertEquals("subscriptionTargetId", grantSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_TARGET));
         assertEquals("environmentId", grantSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_ENVIRONMENT));
 
-        TableSchema<UserProfile> userProfileSchema = TableSchema.fromBean(UserProfile.class);
-        assertEquals("id", userProfileSchema.tableMetadata().primaryPartitionKey());
-        assertEquals("domainId", userProfileSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
-        assertEquals("userKey", userProfileSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_USER_KEY));
+        TableSchema<UserProfile> userSchema = TableSchema.fromBean(UserProfile.class);
+        assertEquals("id", userSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("domainId", userSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("userKey", userSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_USER_KEY));
 
-        TableSchema<ProjectMembership> membershipSchema = TableSchema.fromBean(ProjectMembership.class);
-        assertEquals("projectId", membershipSchema.tableMetadata().primaryPartitionKey());
-        assertEquals("memberKey", membershipSchema.tableMetadata().primarySortKey().orElse(null));
-        assertEquals("domainId", membershipSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
-        assertEquals("memberKey", membershipSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_MEMBER));
+        TableSchema<ProjectMembership> memberSchema = TableSchema.fromBean(ProjectMembership.class);
+        assertEquals("projectId", memberSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("memberKey", memberSchema.tableMetadata().primarySortKey().orElse(null));
+        assertEquals("domainId", memberSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("memberKey", memberSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_MEMBER));
+
+        TableSchema<DomainUnit> unitSchema = TableSchema.fromBean(DomainUnit.class);
+        assertEquals("id", unitSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("domainId", unitSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("parentDomainUnitId", unitSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PARENT));
     }
 
     @Test
@@ -174,12 +192,7 @@ class EnvironmentDispatcherTest {
         when(mockSubGrantTable.getItem(any(Key.class)))
                 .thenReturn(SubscriptionGrant.builder().id(grantId).domainId(domainId).build());
 
-        EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
-                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
-                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
-                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
-                mockUserProfileTable, mockProjectMembershipTable,
-                EnvironmentDispatcher.createDefaultObjectMapper());
+        EnvironmentDispatcher dispatcher = createDispatcher();
 
         assertEquals(200, dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
                 .withResource("/v2/domains/{domainIdentifier}")
@@ -204,12 +217,7 @@ class EnvironmentDispatcherTest {
 
     @Test
     void testUnknownRouteAndMethodReturnJsonErrors() {
-        EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
-                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
-                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
-                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
-                mockUserProfileTable, mockProjectMembershipTable,
-                EnvironmentDispatcher.createDefaultObjectMapper());
+        EnvironmentDispatcher dispatcher = createDispatcher();
 
         APIGatewayProxyResponseEvent notFound = dispatcher.handleRequest(
                 new APIGatewayProxyRequestEvent().withResource("/v2/unknown").withHttpMethod("GET"), null);
@@ -223,7 +231,7 @@ class EnvironmentDispatcherTest {
     }
 
     @Test
-    void testProxyIntegrationExtractsPathParamsAndMatchesAll63Routes() {
+    void testProxyIntegrationExtractsPathParamsAndMatchesAll71Routes() {
         String domainId = "dzd-123456789012345678901234567890123456";
         String projId = "proj-123";
         String profId = "prof-123";
@@ -236,19 +244,15 @@ class EnvironmentDispatcherTest {
         String reqId = "sr-123";
         String subId = "sub-123";
         String grantId = "sg-123";
-        String userId = "usr-123";
+        String userId = "user-123";
+        String unitId = "du-123";
 
-        EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
-                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
-                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
-                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
-                mockUserProfileTable, mockProjectMembershipTable,
-                EnvironmentDispatcher.createDefaultObjectMapper());
+        EnvironmentDispatcher dispatcher = createDispatcher();
 
         RouteRouter router = dispatcher.getRouter();
-        assertEquals(63, router.getRegisteredRouteCount());
+        assertEquals(71, router.getRegisteredRouteCount());
 
-        // Verify every single one of the 63 routes resolves dynamically with exact HTTP method & path params
+        // Verify every single one of the 71 routes resolves dynamically with exact HTTP method & path params
         record Case(String method, String path, Map<String, String> expectedParams) {}
         List<Case> allCases = List.of(
                 // Domain (5)
@@ -263,6 +267,27 @@ class EnvironmentDispatcherTest {
                 new Case("GET", "/v2/domains/" + domainId + "/projects/" + projId, Map.of("domainIdentifier", domainId, "identifier", projId)),
                 new Case("PATCH", "/v2/domains/" + domainId + "/projects/" + projId, Map.of("domainIdentifier", domainId, "identifier", projId)),
                 new Case("DELETE", "/v2/domains/" + domainId + "/projects/" + projId, Map.of("domainIdentifier", domainId, "identifier", projId)),
+                // ProjectMembership (3)
+                new Case("POST", "/v2/domains/" + domainId + "/projects/" + projId + "/createMembership", Map.of("domainIdentifier", domainId, "identifier", projId)),
+                new Case("POST", "/v2/domains/" + domainId + "/projects/" + projId + "/deleteMembership", Map.of("domainIdentifier", domainId, "identifier", projId)),
+                new Case("GET", "/v2/domains/" + domainId + "/projects/" + projId + "/memberships", Map.of("domainIdentifier", domainId, "identifier", projId)),
+                // UserProfile (4)
+                new Case("POST", "/v2/domains/" + domainId + "/user-profiles", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/user-profiles/" + userId, Map.of("domainIdentifier", domainId, "userIdentifier", userId)),
+                new Case("PUT", "/v2/domains/" + domainId + "/user-profiles/" + userId, Map.of("domainIdentifier", domainId, "userIdentifier", userId)),
+                new Case("POST", "/v2/domains/" + domainId + "/search-user-profiles", Map.of("domainIdentifier", domainId)),
+                // DomainUnit & EntityOwner (8)
+                new Case("POST", "/v2/domains/" + domainId + "/domain-units", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/domain-units", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/domain-units/" + unitId, Map.of("domainIdentifier", domainId, "identifier", unitId)),
+                new Case("PUT", "/v2/domains/" + domainId + "/domain-units/" + unitId, Map.of("domainIdentifier", domainId, "identifier", unitId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/domain-units/" + unitId, Map.of("domainIdentifier", domainId, "identifier", unitId)),
+                new Case("POST", "/v2/domains/" + domainId + "/entities/DOMAIN_UNIT/" + unitId + "/addOwner",
+                        Map.of("domainIdentifier", domainId, "entityType", "DOMAIN_UNIT", "entityIdentifier", unitId)),
+                new Case("POST", "/v2/domains/" + domainId + "/entities/DOMAIN_UNIT/" + unitId + "/removeOwner",
+                        Map.of("domainIdentifier", domainId, "entityType", "DOMAIN_UNIT", "entityIdentifier", unitId)),
+                new Case("GET", "/v2/domains/" + domainId + "/entities/DOMAIN_UNIT/" + unitId + "/owners",
+                        Map.of("domainIdentifier", domainId, "entityType", "DOMAIN_UNIT", "entityIdentifier", unitId)),
                 // EnvironmentProfile (5)
                 new Case("POST", "/v2/domains/" + domainId + "/environment-profiles", Map.of("domainIdentifier", domainId)),
                 new Case("GET", "/v2/domains/" + domainId + "/environment-profiles", Map.of("domainIdentifier", domainId)),
@@ -317,18 +342,9 @@ class EnvironmentDispatcherTest {
                 new Case("GET", "/v2/domains/" + domainId + "/subscription-grants/" + grantId, Map.of("domainIdentifier", domainId, "identifier", grantId)),
                 new Case("DELETE", "/v2/domains/" + domainId + "/subscription-grants/" + grantId, Map.of("domainIdentifier", domainId, "identifier", grantId)),
                 new Case("PATCH", "/v2/domains/" + domainId + "/subscription-grants/" + grantId + "/status/" + assetId,
-                        Map.of("domainIdentifier", domainId, "identifier", grantId, "assetIdentifier", assetId)),
-                // UserProfile (4)
-                new Case("POST", "/v2/domains/" + domainId + "/user-profiles", Map.of("domainIdentifier", domainId)),
-                new Case("GET", "/v2/domains/" + domainId + "/user-profiles/" + userId, Map.of("domainIdentifier", domainId, "userIdentifier", userId)),
-                new Case("PUT", "/v2/domains/" + domainId + "/user-profiles/" + userId, Map.of("domainIdentifier", domainId, "userIdentifier", userId)),
-                new Case("POST", "/v2/domains/" + domainId + "/search-user-profiles", Map.of("domainIdentifier", domainId)),
-                // ProjectMembership (3)
-                new Case("POST", "/v2/domains/" + domainId + "/projects/" + projId + "/createMembership", Map.of("domainIdentifier", domainId, "identifier", projId)),
-                new Case("POST", "/v2/domains/" + domainId + "/projects/" + projId + "/deleteMembership", Map.of("domainIdentifier", domainId, "identifier", projId)),
-                new Case("GET", "/v2/domains/" + domainId + "/projects/" + projId + "/memberships", Map.of("domainIdentifier", domainId, "identifier", projId))
+                        Map.of("domainIdentifier", domainId, "identifier", grantId, "assetIdentifier", assetId))
         );
-        assertEquals(63, allCases.size());
+        assertEquals(71, allCases.size());
 
         for (Case c : allCases) {
             RouteRouter.RouteMatch match = router.matchPath(c.path());
@@ -354,12 +370,7 @@ class EnvironmentDispatcherTest {
         when(mockSubGrantTable.getItem(any(Key.class)))
                 .thenReturn(SubscriptionGrant.builder().id(grantId).domainId(domainId).build());
 
-        EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
-                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
-                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
-                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
-                mockUserProfileTable, mockProjectMembershipTable,
-                EnvironmentDispatcher.createDefaultObjectMapper());
+        EnvironmentDispatcher dispatcher = createDispatcher();
 
         // 1. Standard /v2/{proxy+} API Gateway event (GET deep nested SubscriptionTarget)
         APIGatewayProxyResponseEvent targetResp = dispatcher.handleRequest(new APIGatewayProxyRequestEvent()
@@ -445,11 +456,7 @@ class EnvironmentDispatcherTest {
             }
         }
 
-        EnvironmentDispatcher dispatcher = new EnvironmentDispatcher(
-                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
-                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
-                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
-                mockUserProfileTable, mockProjectMembershipTable, mapper);
+        EnvironmentDispatcher dispatcher = createDispatcher();
 
         Set<String> dispatcherRoutes = dispatcher.getRouter().getRegisteredRouteSignatures();
         assertEquals(dispatcherRoutes, smithyRoutes,

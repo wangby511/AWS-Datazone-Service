@@ -215,4 +215,11 @@ public class StatusEnums {
         PROJECT_CATALOG_CONSUMER,
         PROJECT_CATALOG_STEWARD
     }
+
+    /**
+     * EntityOwner 支持的实体类型（对齐 AWS DataZone DataZoneEntityType）。
+     */
+    public static enum DataZoneEntityType {
+        DOMAIN_UNIT
+    }
 }

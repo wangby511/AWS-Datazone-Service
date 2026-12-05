@@ -8,6 +8,7 @@ import com.example.model.Asset;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
 import com.example.model.Domain;
+import com.example.model.DomainUnit;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
@@ -93,11 +94,16 @@ class DeleteDomainTest {
     private DynamoDbTable<ProjectMembership> mockProjectMembershipTable;
     @Mock
     private DynamoDbIndex<ProjectMembership> mockProjectMembershipIndex;
+    @Mock
+    private DynamoDbTable<DomainUnit> mockDomainUnitTable;
+    @Mock
+    private DynamoDbIndex<DomainUnit> mockDomainUnitIndex;
 
     private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private DeleteDomain handler;
 
     private static final String VALID_DOMAIN_ID = "dzd-123456789012345678901234567890123456";
+    private static final String ROOT_UNIT_ID = "du-root-1234567890123456789012345678";
 
     @BeforeEach
     void setUp() {
@@ -105,7 +111,7 @@ class DeleteDomainTest {
                 mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
                 mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
                 mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
-                mockUserProfileTable, mockProjectMembershipTable, objectMapper);
+                mockUserProfileTable, mockProjectMembershipTable, mockDomainUnitTable, objectMapper);
     }
 
     @SuppressWarnings("unchecked")
@@ -117,8 +123,8 @@ class DeleteDomainTest {
     }
 
     @Test
-    void testSuccessfulDeletionWhenNoChildResourcesExist() {
-        Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
+    void testSuccessfulDeletionWhenNoChildResourcesExistAndAutoCleansRootUnit() {
+        Domain existing = Domain.builder().id(VALID_DOMAIN_ID).rootDomainUnitId(ROOT_UNIT_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
         stubIndexQuery(mockSubGrantTable, mockSubGrantIndex, Collections.emptyList());
         stubIndexQuery(mockSubscriptionTable, mockSubscriptionIndex, Collections.emptyList());
@@ -129,6 +135,9 @@ class DeleteDomainTest {
         stubIndexQuery(mockEnvironmentTable, mockEnvironmentIndex, Collections.emptyList());
         stubIndexQuery(mockEnvProfileTable, mockEnvProfileIndex, Collections.emptyList());
         stubIndexQuery(mockProjectTable, mockProjectIndex, Collections.emptyList());
+        // Only the auto-created root unit and a domain UserProfile exist -> allowed and auto-cleaned
+        stubIndexQuery(mockDomainUnitTable, mockDomainUnitIndex,
+                List.of(DomainUnit.builder().id(ROOT_UNIT_ID).domainId(VALID_DOMAIN_ID).name("root").build()));
         stubIndexQuery(mockUserProfileTable, mockUserProfileIndex,
                 List.of(UserProfile.builder().id("u-1").domainId(VALID_DOMAIN_ID).build()));
 
@@ -137,6 +146,7 @@ class DeleteDomainTest {
 
         assertEquals(202, response.getStatusCode());
         assertTrue(response.getBody().contains("DELETING"));
+        verify(mockDomainUnitTable, times(1)).deleteItem(Key.builder().partitionValue(ROOT_UNIT_ID).build());
         verify(mockUserProfileTable, times(1)).deleteItem(Key.builder().partitionValue("u-1").build());
         verify(mockDomainTable, times(1)).deleteItem(any(Key.class));
     }
@@ -173,8 +183,8 @@ class DeleteDomainTest {
     }
 
     @Test
-    void testCascadeDeleteRemovesEntire13TableHierarchy() {
-        Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
+    void testCascadeDeleteRemovesEntire14TableHierarchy() {
+        Domain existing = Domain.builder().id(VALID_DOMAIN_ID).rootDomainUnitId(ROOT_UNIT_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
 
         stubIndexQuery(mockSubGrantTable, mockSubGrantIndex,
@@ -200,6 +210,8 @@ class DeleteDomainTest {
                 List.of(ProjectMembership.builder().projectId("proj-1").memberKey("USER#u1").domainId(VALID_DOMAIN_ID).build()));
         stubIndexQuery(mockProjectTable, mockProjectIndex,
                 List.of(Project.builder().id("proj-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockDomainUnitTable, mockDomainUnitIndex,
+                List.of(DomainUnit.builder().id(ROOT_UNIT_ID).domainId(VALID_DOMAIN_ID).build()));
         stubIndexQuery(mockUserProfileTable, mockUserProfileIndex,
                 List.of(UserProfile.builder().id("u1").domainId(VALID_DOMAIN_ID).build()));
 
@@ -219,6 +231,7 @@ class DeleteDomainTest {
         verify(mockEnvProfileTable, times(1)).deleteItem(any(Key.class));
         verify(mockProjectMembershipTable, times(1)).deleteItem(any(Key.class));
         verify(mockProjectTable, times(1)).deleteItem(any(Key.class));
+        verify(mockDomainUnitTable, times(1)).deleteItem(any(Key.class));
         verify(mockUserProfileTable, times(1)).deleteItem(any(Key.class));
         verify(mockDomainTable, times(1)).deleteItem(any(Key.class));
     }

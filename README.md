@@ -4,13 +4,13 @@
 [![Build](https://img.shields.io/badge/Build-Maven-blue)](https://maven.apache.org/)
 [![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20DynamoDB-yellow)](https://aws.amazon.com/)
 
-这是一个基于 AWS Lambda 和 DynamoDB 构建的后端服务，对照 [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html) 模拟核心资源管理功能。当前完整覆盖**数据生产侧与消费侧闭环**：**Domain → Project → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / Listing / Search → SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant**（共 56 条 `/v2` RESTful 路由，11 张 DynamoDB 表）。
+这是一个基于 AWS Lambda 和 DynamoDB 构建的后端服务，对照 [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html) 模拟核心资源管理功能。当前完整覆盖**多租户权限治理 + 数据生产与消费闭环**：**Domain / DomainUnit / UserProfile → Project / ProjectMembership → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / Listing / Search → SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant**（共 71 条 `/v2` RESTful 路由，14 张 DynamoDB 表）。
 
 ## 📚 目录
 - [架构设计](#-架构设计)
 - [快速开始](#-快速开始)
 - [API 文档](#-api-文档)
-  - [1. Domain & Project](#1-domain--project-接口)
+  - [1. Domain / DomainUnit / UserProfile / ProjectMembership](#1-domain--domainunit--userprofile--project--membership-接口)
   - [2. EnvironmentProfile & Environment](#2-environmentprofile--environment-接口)
   - [3. Asset / Listing / Search](#3-asset--listing--search-接口)
   - [4. DataSource / DataSourceRun](#4-datasource--datasourcerun-接口)
@@ -19,12 +19,19 @@
 
 ## 🏗 架构设计
 
-* **契约层 (Spec-First / Smithy 2.0)**: `smithy/model/*.smithy` 使用 AWS 标准 `restJson1` + `@cors` + `@aws.apigateway#integration` 定义全部 56 条 DataZone API，作为唯一事实来源。执行 `mvn clean package` 时在 `generate-resources` 阶段自动校验模型并生成带 API Gateway 扩展的 OpenAPI 3.0 文件（`target/smithy/openapi/openapi/DataZoneService.openapi.json`），直接供 CDK `SpecRestApi` 消费（Smithy 仅作为 Maven 插件依赖，不会打入 Lambda Fat Jar）。
+* **契约层 (Spec-First / Smithy 2.0)**: `smithy/model/*.smithy` 使用 AWS 标准 `restJson1` + `@cors` + `@aws.apigateway#integration` 定义全部 71 条 DataZone API，作为唯一事实来源。执行 `mvn clean package` 时在 `generate-resources` 阶段自动校验模型并生成带 API Gateway 扩展的 OpenAPI 3.0 文件（`target/smithy/openapi/openapi/DataZoneService.openapi.json`），直接供 CDK `SpecRestApi` 消费（Smithy 仅作为 Maven 插件依赖，不会打入 Lambda Fat Jar）。
 * **计算层**: AWS Lambda (Java 17) 接收 API Gateway 代理请求。
-* **分发层**: `EnvironmentDispatcher` + Trie 路由器 `RouteRouter` 统一分发 56 条 `/v2` 路由（同时支持 `SpecRestApi` 显式模板路由 O(1) 命中与 `{proxy+}` 动态路径解析），单测强制校验 Smithy 模型与 Java 路由 1-to-1 一致，输出 AWS 风格 JSON 响应与 `x-amzn-ErrorType` 错误头。
-* **存储层** (11 张 DynamoDB 表，Enhanced Client v2):
+* **分发层**: `EnvironmentDispatcher` + Trie 路由器 `RouteRouter` 统一分发 71 条 `/v2` 路由（同时支持 `SpecRestApi` 显式模板路由 O(1) 命中与 `{proxy+}` 动态路径解析），单测强制校验 Smithy 模型与 Java 路由 1-to-1 一致，输出 AWS 风格 JSON 响应与 `x-amzn-ErrorType` 错误头。
+* **多租户鉴权层 (RBAC)**: 通过 `CallerContextUtils`（支持 `x-datazone-user-id` 请求头或 API Gateway IAM SigV4 `requestContext.identity.userArn`，缺省回退 `"SYSTEM"`）与 `AuthorizationUtils` 全面校验 `ProjectMembership` 与级联 `DomainUnit` Owner 权限（拦截 `DEACTIVATED` / `NOT_ASSIGNED` 用户，越权返回 `403 AccessDeniedException`）：
+    * `PROJECT_OWNER`：`Update/DeleteProject`、`Create/DeleteProjectMembership`、`Create/Update/DeleteEnvironmentProfile`、`Create/Update/DeleteSubscriptionTarget`、`Accept/RejectSubscriptionRequest`、`CancelSubscription`（消费方）、`RevokeSubscription`（审批方）。
+    * `PROJECT_OWNER` / `PROJECT_CONTRIBUTOR`：`Create/Update/DeleteEnvironment`、`Create/DeleteAsset`、`CreateAssetRevision`、`CreateListingChangeSet`、`Create/Update/DeleteDataSource`、`StartDataSourceRun`、`CreateSubscriptionRequest`、`Create/DeleteSubscriptionGrant`。
+    * `DomainUnit` Owner（自身或任一祖先单元 Owner 继承管理权）：`Create/Update/DeleteDomainUnit`、`Add/RemoveEntityOwner`。
+* **存储层** (14 张 DynamoDB 表，Enhanced Client v2):
     * **Domain** (`DOMAIN_TABLE_NAME`): PK `id`
-    * **Project** (`PROJ_TABLE_NAME`): PK `id`, GSI `by-domain` (`domainId`)
+    * **DomainUnit** (`DOMAIN_UNIT_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-parent`
+    * **UserProfile** (`USER_PROFILE_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-user-key`
+    * **Project** (`PROJ_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-domain-unit`
+    * **ProjectMembership** (`PROJECT_MEMBERSHIP_TABLE_NAME`): 复合主键 `projectId` + `memberKey`, GSIs `by-domain`, `by-member`
     * **EnvironmentProfile** (`ENV_PROFILE_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-project`
     * **Environment** (`ENV_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-project`, `by-profile`
     * **Asset** (`ASSET_TABLE_NAME`): 复合主键 `id` + `revisionKey` (`LATEST` / `REV#<n>`), GSIs `by-domain`, `by-project`, `by-external-id`, `by-listing-id`
@@ -46,11 +53,17 @@ mvn clean test      # 仅运行单元测试
 
 ## 📖 API 文档
 
-### 1. Domain & Project 接口
-* `POST /v2/domains` (`CreateDomain`, 201) · `GET /v2/domains` (`ListDomains`, `?status=`)
-* `GET /v2/domains/{domainIdentifier}` (`GetDomain`) · `PUT` (`UpdateDomain`) · `DELETE` (`DeleteDomain`, `?skipDeletionCheck=` / `?cascadeDelete=`, 202)
-* `POST /v2/domains/{domainIdentifier}/projects` (`CreateProject`, 201) · `GET` (`ListProjects`, `?name=`)
-* `GET /v2/domains/{domainIdentifier}/projects/{identifier}` (`GetProject`) · `PATCH` (`UpdateProject`) · `DELETE` (`DeleteProject`, `?skipDeletionCheck=`, 202)
+### 1. Domain / DomainUnit / UserProfile / Project / Membership 接口
+* **Domain**: `POST /v2/domains` (`CreateDomain`, 自动创建根 `DomainUnit`, 201) · `GET /v2/domains` (`ListDomains`, `?status=`) · `GET/PUT/DELETE /v2/domains/{domainIdentifier}` (`?skipDeletionCheck=` / `?cascadeDelete=`, 202)
+* **DomainUnit & EntityOwner**（最多 5 层组织树，对齐 AWS DataZone 服务配额）:
+  * `POST /v2/domains/{domainIdentifier}/domain-units` (`CreateDomainUnit`, 201) · `GET .../domain-units?parentDomainUnitIdentifier=` (`ListDomainUnitsForParent`, 200)
+  * `GET / PUT / DELETE /v2/domains/{domainIdentifier}/domain-units/{identifier}`（禁止删除根单元、含子单元或含 Project 的单元）
+  * `POST .../entities/{entityType}/{entityIdentifier}/addOwner` (201) · `POST .../removeOwner`（禁止移除根单元最后一位 Owner, 204） · `GET .../owners` (200)
+* **UserProfile**:
+  * `POST /v2/domains/{domainIdentifier}/user-profiles` (`CreateUserProfile`, 201) · `GET / PUT .../user-profiles/{userIdentifier}`（支持按 `id` 或原始 IAM ARN / 用户名查询；禁止将项目唯一 `PROJECT_OWNER` 置为 `DEACTIVATED` / `NOT_ASSIGNED`） · `POST .../search-user-profiles` (`SearchUserProfiles`, 200)
+* **Project & ProjectMembership**:
+  * `POST /v2/domains/{domainIdentifier}/projects` (`CreateProject`, 校验 `domainUnitId` 并自动将认证创建者设为初始 `PROJECT_OWNER`, 201) · `GET .../projects` (`?name=&userIdentifier=&groupIdentifier=`) · `GET/PATCH/DELETE .../projects/{identifier}`
+  * `POST .../projects/{identifier}/createMembership` (200) · `POST .../projects/{identifier}/deleteMembership`（拦截移除最后一位 `PROJECT_OWNER`, 204） · `GET .../projects/{identifier}/memberships` (200)
 
 ### 2. EnvironmentProfile & Environment 接口
 * `POST/GET /v2/domains/{domainIdentifier}/environment-profiles` · `GET/PUT/DELETE .../environment-profiles/{identifier}`
@@ -119,4 +132,4 @@ mvn clean test      # 仅运行单元测试
 ```
 
 * **`DeleteProject` 删除保护**：非 `skipDeletionCheck=true` 时拦截 `APPROVED` Subscription、`PENDING` SubscriptionRequest、`SubscriptionTarget`、`DataSource`、`Environment`、`EnvironmentProfile` 与 `Asset`。
-* **`DeleteDomain?cascadeDelete=true` 级联删除顺序**：`SubscriptionGrant → Subscription → SubscriptionRequest → SubscriptionTarget → DataSourceRun → DataSource → Asset(全部 Revision) → Environment → EnvironmentProfile → Project → Domain`。
+* **`DeleteDomain?cascadeDelete=true` 级联删除顺序**：`SubscriptionGrant → Subscription → SubscriptionRequest → SubscriptionTarget → DataSourceRun → DataSource → Asset(全部 Revision) → Environment → EnvironmentProfile → ProjectMembership → Project → DomainUnit → UserProfile → Domain`。
