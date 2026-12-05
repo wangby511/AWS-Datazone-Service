@@ -6,7 +6,10 @@ import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DataSourceStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -20,14 +23,27 @@ public class DeleteDataSource implements RouteHandler {
 
     private final DynamoDbTable<DataSource> dataSourceTable;
     private final DynamoDbTable<DataSourceRun> dataSourceRunTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public DeleteDataSource(
             DynamoDbTable<DataSource> dataSourceTable,
             DynamoDbTable<DataSourceRun> dataSourceRunTable,
             ObjectMapper mapper) {
+        this(dataSourceTable, dataSourceRunTable, null, null, mapper);
+    }
+
+    public DeleteDataSource(
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<DataSourceRun> dataSourceRunTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.dataSourceTable = dataSourceTable;
         this.dataSourceRunTable = dataSourceRunTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -63,6 +79,13 @@ public class DeleteDataSource implements RouteHandler {
             }
             if (existing.getStatus() == DataSourceStatus.RUNNING) {
                 return ResponseUtils.conflictError("Cannot delete a data source while a run is in progress.", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, existing.getProjectId(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             // Clean up historical DataSourceRun records; imported Assets remain owned by the Project

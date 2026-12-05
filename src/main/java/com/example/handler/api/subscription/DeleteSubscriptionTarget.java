@@ -4,10 +4,13 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.SubscriptionGrantStatus;
 import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionGrant.SubscribedAsset;
 import com.example.model.SubscriptionTarget;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -21,14 +24,27 @@ public class DeleteSubscriptionTarget implements RouteHandler {
 
     private final DynamoDbTable<SubscriptionTarget> targetTable;
     private final DynamoDbTable<SubscriptionGrant> grantTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public DeleteSubscriptionTarget(
             DynamoDbTable<SubscriptionTarget> targetTable,
             DynamoDbTable<SubscriptionGrant> grantTable,
             ObjectMapper mapper) {
+        this(targetTable, grantTable, null, null, mapper);
+    }
+
+    public DeleteSubscriptionTarget(
+            DynamoDbTable<SubscriptionTarget> targetTable,
+            DynamoDbTable<SubscriptionGrant> grantTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.targetTable = targetTable;
         this.grantTable = grantTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -60,6 +76,13 @@ public class DeleteSubscriptionTarget implements RouteHandler {
                     || !domainIdentifier.equals(existing.getDomainId())
                     || !environmentIdentifier.equals(existing.getEnvironmentId())) {
                 return ResponseUtils.notFoundError("Subscription target not found in this environment.", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, existing.getProjectId(),
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             // Cannot delete SubscriptionTarget while active (non-REVOKED) SubscriptionGrants still exist

@@ -8,9 +8,12 @@ import com.example.handler.api.RouteHandler;
 import com.example.model.DataSource;
 import com.example.model.Domain;
 import com.example.model.FormOutput;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DataSourceStatus;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.EnableSetting;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,14 +32,27 @@ public class UpdateDataSource implements RouteHandler {
 
     private final DynamoDbTable<DataSource> dataSourceTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public UpdateDataSource(
             DynamoDbTable<DataSource> dataSourceTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
+        this(dataSourceTable, domainTable, null, null, mapper);
+    }
+
+    public UpdateDataSource(
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.dataSourceTable = dataSourceTable;
         this.domainTable = domainTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -106,6 +122,13 @@ public class UpdateDataSource implements RouteHandler {
             if (existing.getStatus() == DataSourceStatus.RUNNING || existing.getStatus() == DataSourceStatus.DELETING) {
                 return ResponseUtils.conflictError(
                         "Cannot update data source while status is " + existing.getStatus() + ".", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, existing.getProjectId(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             if (reqBody.getName() != null && !reqBody.getName().equals(existing.getName())) {

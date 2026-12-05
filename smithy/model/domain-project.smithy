@@ -179,6 +179,10 @@ structure ListProjectsInput {
     @httpLabel
     @required
     domainIdentifier: String
+    @httpQuery("userIdentifier")
+    userIdentifier: String
+    @httpQuery("groupIdentifier")
+    groupIdentifier: String
     @httpQuery("name")
     name: String
     @httpQuery("maxResults")

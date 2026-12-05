@@ -10,8 +10,12 @@ import com.example.model.Asset;
 import com.example.model.Domain;
 import com.example.model.FormOutput;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.ProjectStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -31,6 +35,8 @@ public class CreateAsset implements RouteHandler {
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<Project> projectTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CreateAsset(
@@ -38,9 +44,21 @@ public class CreateAsset implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
+        this(assetTable, domainTable, projectTable, null, null, mapper);
+    }
+
+    public CreateAsset(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.domainTable = domainTable;
         this.projectTable = projectTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -120,6 +138,13 @@ public class CreateAsset implements RouteHandler {
                         "Cannot create asset when owning project status is " + project.getProjectStatus() + ".", mapper);
             }
 
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, reqBody.getOwningProjectIdentifier(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
+            }
+
             // Cross-resource check 3: externalIdentifier uniqueness within Domain (if provided)
             String externalIdKey = IdUtils.buildExternalIdKey(domainIdentifier, reqBody.getExternalIdentifier());
             if (externalIdKey != null && externalIdentifierExists(externalIdKey)) {
@@ -135,6 +160,7 @@ public class CreateAsset implements RouteHandler {
                     ? reqBody.getTypeRevision()
                     : Constants.DEFAULT_TYPE_REVISION;
 
+            String caller = CallerContextUtils.resolveCallerId(request);
             Asset baseAsset = Asset.builder()
                     .id(assetId)
                     .revision(initialRevision)
@@ -149,9 +175,9 @@ public class CreateAsset implements RouteHandler {
                     .formsOutput(formsOutput)
                     .glossaryTerms(reqBody.getGlossaryTerms())
                     .createdAt(now)
-                    .createdBy("SYSTEM")
+                    .createdBy(caller)
                     .firstRevisionCreatedAt(now)
-                    .firstRevisionCreatedBy("SYSTEM")
+                    .firstRevisionCreatedBy(caller)
                     .build();
 
             // Persist immutable revision 1 and LATEST pointer snapshot

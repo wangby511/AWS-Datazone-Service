@@ -89,3 +89,72 @@ structure UserProfileOutput {
     createdAt: String
     updatedAt: String
 }
+
+// ============================================================
+// ProjectMembership API (/v2/domains/{domainIdentifier}/projects/{identifier}/...)
+// ============================================================
+
+@http(method: "POST", uri: "/v2/domains/{domainIdentifier}/projects/{identifier}/createMembership", code: 200)
+operation CreateProjectMembership {
+    input: CreateProjectMembershipInput
+    output: EmptyOutput
+}
+
+@http(method: "POST", uri: "/v2/domains/{domainIdentifier}/projects/{identifier}/deleteMembership", code: 204)
+operation DeleteProjectMembership {
+    input: DeleteProjectMembershipInput
+    output: EmptyOutput
+}
+
+@readonly
+@http(method: "GET", uri: "/v2/domains/{domainIdentifier}/projects/{identifier}/memberships", code: 200)
+operation ListProjectMemberships {
+    input: ListProjectMembershipsInput
+    output: ListProjectMembershipsOutput
+}
+
+structure CreateProjectMembershipInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @httpLabel
+    @required
+    identifier: String
+    @required
+    designation: String
+    @required
+    member: Document
+}
+
+structure DeleteProjectMembershipInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @httpLabel
+    @required
+    identifier: String
+    @required
+    member: Document
+}
+
+structure ListProjectMembershipsInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @httpLabel
+    @required
+    identifier: String
+    @httpQuery("sortBy")
+    sortBy: String
+    @httpQuery("sortOrder")
+    sortOrder: String
+    @httpQuery("maxResults")
+    maxResults: Integer
+    @httpQuery("nextToken")
+    nextToken: String
+}
+
+structure ListProjectMembershipsOutput {
+    members: DocumentList
+    nextToken: String
+}

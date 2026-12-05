@@ -115,6 +115,11 @@ service DataZoneService {
         GetUserProfile
         UpdateUserProfile
         SearchUserProfiles
+
+        // ProjectMembership (3)
+        CreateProjectMembership
+        DeleteProjectMembership
+        ListProjectMemberships
     ]
     errors: [
         ValidationException

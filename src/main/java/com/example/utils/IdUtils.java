@@ -75,6 +75,16 @@ public class IdUtils {
         return domainId + "#" + userIdentifier.trim();
     }
 
+    public static String buildMemberKey(String userId, String groupId) {
+        if (userId != null && !userId.isBlank()) {
+            return "USER#" + userId.trim();
+        }
+        if (groupId != null && !groupId.isBlank()) {
+            return "GROUP#" + groupId.trim();
+        }
+        return null;
+    }
+
     public static String buildAssetRevisionKey(String revision) {
         return Constants.ASSET_REVISION_PREFIX + revision;
     }

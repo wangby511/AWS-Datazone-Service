@@ -6,6 +6,9 @@ import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
+import com.example.model.ProjectMembership;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -19,14 +22,27 @@ public class DeleteEnvironmentProfile implements RouteHandler {
 
     private final DynamoDbTable<EnvironmentProfile> envProfileTable;
     private final DynamoDbTable<Environment> environmentTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public DeleteEnvironmentProfile(
             DynamoDbTable<EnvironmentProfile> envProfileTable,
             DynamoDbTable<Environment> environmentTable,
             ObjectMapper mapper) {
+        this(envProfileTable, environmentTable, null, null, mapper);
+    }
+
+    public DeleteEnvironmentProfile(
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.envProfileTable = envProfileTable;
         this.environmentTable = environmentTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -51,6 +67,13 @@ public class DeleteEnvironmentProfile implements RouteHandler {
             EnvironmentProfile profile = envProfileTable.getItem(Key.builder().partitionValue(identifier).build());
             if (profile == null || !domainIdentifier.equals(profile.getDomainId())) {
                 return ResponseUtils.notFoundError("Environment profile not found in this domain.", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, profile.getProjectId(),
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             // Cross-resource check: cannot delete profile while environments still reference it

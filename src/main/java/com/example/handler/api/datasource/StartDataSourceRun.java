@@ -12,6 +12,7 @@ import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
 import com.example.model.Domain;
 import com.example.model.FormOutput;
+import com.example.model.ProjectMembership;
 import com.example.model.RunStatisticsForAssets;
 import com.example.model.StatusEnums.DataSourceRunStatus;
 import com.example.model.StatusEnums.DataSourceRunType;
@@ -19,6 +20,8 @@ import com.example.model.StatusEnums.DataSourceStatus;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.EnableSetting;
 import com.example.model.StatusEnums.ListingStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -38,6 +41,8 @@ public class StartDataSourceRun implements RouteHandler {
     private final DynamoDbTable<DataSourceRun> dataSourceRunTable;
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public StartDataSourceRun(
@@ -46,10 +51,23 @@ public class StartDataSourceRun implements RouteHandler {
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
+        this(dataSourceTable, dataSourceRunTable, assetTable, domainTable, null, null, mapper);
+    }
+
+    public StartDataSourceRun(
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<DataSourceRun> dataSourceRunTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.dataSourceTable = dataSourceTable;
         this.dataSourceRunTable = dataSourceRunTable;
         this.assetTable = assetTable;
         this.domainTable = domainTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -112,6 +130,13 @@ public class StartDataSourceRun implements RouteHandler {
             DataSource dataSource = dataSourceTable.getItem(Key.builder().partitionValue(dataSourceIdentifier).build());
             if (dataSource == null || !domainIdentifier.equals(dataSource.getDomainId())) {
                 return ResponseUtils.notFoundError("Data source not found in this domain.", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, dataSource.getProjectId(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
             if (dataSource.getEnableSetting() == EnableSetting.DISABLED) {
                 return ResponseUtils.conflictError("Cannot start run for a DISABLED data source.", mapper);

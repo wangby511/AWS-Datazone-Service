@@ -11,6 +11,7 @@ import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.Subscription;
 import com.example.model.SubscriptionGrant;
@@ -40,6 +41,7 @@ public class DeleteDomain implements RouteHandler {
     private final DynamoDbTable<Subscription> subscriptionTable;
     private final DynamoDbTable<SubscriptionGrant> subscriptionGrantTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
+    private final DynamoDbTable<ProjectMembership> projectMembershipTable;
     private final ObjectMapper mapper;
 
     public DeleteDomain(
@@ -55,6 +57,7 @@ public class DeleteDomain implements RouteHandler {
             DynamoDbTable<Subscription> subscriptionTable,
             DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
             DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<ProjectMembership> projectMembershipTable,
             ObjectMapper mapper) {
         this.domainTable = domainTable;
         this.projectTable = projectTable;
@@ -68,6 +71,7 @@ public class DeleteDomain implements RouteHandler {
         this.subscriptionTable = subscriptionTable;
         this.subscriptionGrantTable = subscriptionGrantTable;
         this.userProfileTable = userProfileTable;
+        this.projectMembershipTable = projectMembershipTable;
         this.mapper = mapper;
     }
 
@@ -164,6 +168,14 @@ public class DeleteDomain implements RouteHandler {
                     for (var page : envProfileTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
                         for (EnvironmentProfile profile : page.items()) {
                             envProfileTable.deleteItem(Key.builder().partitionValue(profile.getId()).build());
+                        }
+                    }
+                    for (var page : projectMembershipTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (ProjectMembership member : page.items()) {
+                            projectMembershipTable.deleteItem(Key.builder()
+                                    .partitionValue(member.getProjectId())
+                                    .sortValue(member.getMemberKey())
+                                    .build());
                         }
                     }
                     for (var page : projectTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {

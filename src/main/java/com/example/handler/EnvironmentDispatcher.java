@@ -10,6 +10,7 @@ import com.example.handler.api.datasource.*;
 import com.example.handler.api.domain.*;
 import com.example.handler.api.environment.*;
 import com.example.handler.api.environmentprofile.*;
+import com.example.handler.api.membership.*;
 import com.example.handler.api.project.*;
 import com.example.handler.api.subscription.*;
 import com.example.handler.api.userprofile.*;
@@ -20,6 +21,7 @@ import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.Subscription;
 import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionRequest;
@@ -71,10 +73,12 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 System.getenv("SUBSCRIPTION_GRANT_TABLE_NAME"), TableSchema.fromBean(SubscriptionGrant.class));
         DynamoDbTable<UserProfile> userProfileTable = enhancedClient.table(
                 System.getenv("USER_PROFILE_TABLE_NAME"), TableSchema.fromBean(UserProfile.class));
+        DynamoDbTable<ProjectMembership> projectMembershipTable = enhancedClient.table(
+                System.getenv("PROJECT_MEMBERSHIP_TABLE_NAME"), TableSchema.fromBean(ProjectMembership.class));
 
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
-                subscriptionTable, subscriptionGrantTable, userProfileTable, objectMapper);
+                subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable, objectMapper);
     }
 
     public EnvironmentDispatcher(
@@ -90,11 +94,12 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<Subscription> subscriptionTable,
             DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
             DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<ProjectMembership> projectMembershipTable,
             ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
-                subscriptionTable, subscriptionGrantTable, userProfileTable, objectMapper);
+                subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable, objectMapper);
     }
 
     public static ObjectMapper createDefaultObjectMapper() {
@@ -125,6 +130,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<Subscription> subscriptionTable,
             DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
             DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<ProjectMembership> projectMembershipTable,
             ObjectMapper mapper) {
 
         // Domain API (/v2/domains)
@@ -135,63 +141,86 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}", "DELETE",
                 new DeleteDomain(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                         dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
-                        subscriptionTable, subscriptionGrantTable, userProfileTable, mapper));
+                        subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable, mapper));
 
-        // Project API (/v2/domains/{domainIdentifier}/projects)
-        register("/v2/domains/{domainIdentifier}/projects", "POST", new CreateProject(projTable, domainTable, mapper));
-        register("/v2/domains/{domainIdentifier}/projects", "GET", new ListProjects(projTable, domainTable, mapper));
+        // Project & ProjectMembership API
+        register("/v2/domains/{domainIdentifier}/projects", "POST",
+                new CreateProject(projTable, domainTable, projectMembershipTable, userProfileTable, mapper));
+        register("/v2/domains/{domainIdentifier}/projects", "GET",
+                new ListProjects(projTable, domainTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "GET", new GetProject(projTable, mapper));
-        register("/v2/domains/{domainIdentifier}/projects/{identifier}", "PATCH", new UpdateProject(projTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/projects/{identifier}", "PATCH",
+                new UpdateProject(projTable, domainTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/projects/{identifier}", "DELETE",
                 new DeleteProject(projTable, environmentTable, envProfileTable, assetTable, dataSourceTable,
-                        subscriptionTargetTable, subscriptionTable, subscriptionRequestTable, mapper));
+                        subscriptionTargetTable, subscriptionTable, subscriptionRequestTable,
+                        projectMembershipTable, userProfileTable, mapper));
+
+        register("/v2/domains/{domainIdentifier}/projects/{identifier}/createMembership", "POST",
+                new CreateProjectMembership(projectMembershipTable, projTable, domainTable, userProfileTable, mapper));
+        register("/v2/domains/{domainIdentifier}/projects/{identifier}/deleteMembership", "POST",
+                new DeleteProjectMembership(projectMembershipTable, projTable, userProfileTable, mapper));
+        register("/v2/domains/{domainIdentifier}/projects/{identifier}/memberships", "GET",
+                new ListProjectMemberships(projectMembershipTable, projTable, mapper));
+
+        // UserProfile API
+        register("/v2/domains/{domainIdentifier}/user-profiles", "POST",
+                new CreateUserProfile(userProfileTable, domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}/user-profiles/{userIdentifier}", "GET",
+                new GetUserProfile(userProfileTable, mapper));
+        register("/v2/domains/{domainIdentifier}/user-profiles/{userIdentifier}", "PUT",
+                new UpdateUserProfile(userProfileTable, domainTable, projectMembershipTable, mapper));
+        register("/v2/domains/{domainIdentifier}/search-user-profiles", "POST",
+                new SearchUserProfiles(userProfileTable, domainTable, mapper));
 
         // EnvironmentProfile API
         register("/v2/domains/{domainIdentifier}/environment-profiles", "POST",
-                new CreateEnvironmentProfile(envProfileTable, domainTable, projTable, mapper));
+                new CreateEnvironmentProfile(envProfileTable, domainTable, projTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/environment-profiles", "GET",
                 new ListEnvironmentProfiles(envProfileTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/environment-profiles/{identifier}", "GET",
                 new GetEnvironmentProfile(envProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/environment-profiles/{identifier}", "PUT",
-                new UpdateEnvironmentProfile(envProfileTable, domainTable, mapper));
+                new UpdateEnvironmentProfile(envProfileTable, domainTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/environment-profiles/{identifier}", "DELETE",
-                new DeleteEnvironmentProfile(envProfileTable, environmentTable, mapper));
+                new DeleteEnvironmentProfile(envProfileTable, environmentTable, projectMembershipTable, userProfileTable, mapper));
 
         // Environment & SubscriptionTarget API
         register("/v2/domains/{domainIdentifier}/environments", "POST",
-                new CreateEnvironment(environmentTable, domainTable, projTable, envProfileTable, mapper));
+                new CreateEnvironment(environmentTable, domainTable, projTable, envProfileTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments", "GET",
                 new ListEnvironments(environmentTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments/{identifier}", "GET",
                 new GetEnvironment(environmentTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments/{identifier}", "PATCH",
-                new UpdateEnvironment(environmentTable, domainTable, mapper));
+                new UpdateEnvironment(environmentTable, domainTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments/{identifier}", "DELETE",
-                new DeleteEnvironment(environmentTable, dataSourceTable, subscriptionTargetTable, subscriptionGrantTable, mapper));
+                new DeleteEnvironment(environmentTable, dataSourceTable, subscriptionTargetTable, subscriptionGrantTable,
+                        projectMembershipTable, userProfileTable, mapper));
 
         register("/v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets", "POST",
-                new CreateSubscriptionTarget(subscriptionTargetTable, domainTable, environmentTable, mapper));
+                new CreateSubscriptionTarget(subscriptionTargetTable, domainTable, environmentTable,
+                        projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets", "GET",
                 new ListSubscriptionTargets(subscriptionTargetTable, environmentTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets/{targetIdentifier}", "GET",
                 new GetSubscriptionTarget(subscriptionTargetTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets/{targetIdentifier}", "PATCH",
-                new UpdateSubscriptionTarget(subscriptionTargetTable, domainTable, mapper));
+                new UpdateSubscriptionTarget(subscriptionTargetTable, domainTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments/{identifier}/subscription-targets/{targetIdentifier}", "DELETE",
-                new DeleteSubscriptionTarget(subscriptionTargetTable, subscriptionGrantTable, mapper));
+                new DeleteSubscriptionTarget(subscriptionTargetTable, subscriptionGrantTable, projectMembershipTable, userProfileTable, mapper));
 
         // Asset, Listing & Search API
         register("/v2/domains/{domainIdentifier}/assets", "POST",
-                new CreateAsset(assetTable, domainTable, projTable, mapper));
+                new CreateAsset(assetTable, domainTable, projTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/assets/{identifier}", "GET",
                 new GetAsset(assetTable, mapper));
         register("/v2/domains/{domainIdentifier}/assets/{identifier}", "DELETE",
-                new DeleteAsset(assetTable, subscriptionTable, mapper));
+                new DeleteAsset(assetTable, subscriptionTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/assets/{identifier}/revisions", "POST",
-                new CreateAssetRevision(assetTable, domainTable, projTable, mapper));
+                new CreateAssetRevision(assetTable, domainTable, projTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/listings/change-set", "POST",
-                new CreateListingChangeSet(assetTable, domainTable, mapper));
+                new CreateListingChangeSet(assetTable, domainTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/listings/search", "POST",
                 new SearchListings(assetTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/listings/{identifier}", "GET",
@@ -201,17 +230,19 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
 
         // DataSource & DataSourceRun API
         register("/v2/domains/{domainIdentifier}/data-sources", "POST",
-                new CreateDataSource(dataSourceTable, domainTable, projTable, environmentTable, mapper));
+                new CreateDataSource(dataSourceTable, domainTable, projTable, environmentTable,
+                        projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/data-sources", "GET",
                 new ListDataSources(dataSourceTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/data-sources/{identifier}", "GET",
                 new GetDataSource(dataSourceTable, mapper));
         register("/v2/domains/{domainIdentifier}/data-sources/{identifier}", "PATCH",
-                new UpdateDataSource(dataSourceTable, domainTable, mapper));
+                new UpdateDataSource(dataSourceTable, domainTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/data-sources/{identifier}", "DELETE",
-                new DeleteDataSource(dataSourceTable, dataSourceRunTable, mapper));
+                new DeleteDataSource(dataSourceTable, dataSourceRunTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/data-sources/{identifier}/runs", "POST",
-                new StartDataSourceRun(dataSourceTable, dataSourceRunTable, assetTable, domainTable, mapper));
+                new StartDataSourceRun(dataSourceTable, dataSourceRunTable, assetTable, domainTable,
+                        projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/data-sources/{identifier}/runs", "GET",
                 new ListDataSourceRuns(dataSourceRunTable, dataSourceTable, mapper));
         register("/v2/domains/{domainIdentifier}/data-source-runs/{identifier}", "GET",
@@ -219,7 +250,8 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
 
         // SubscriptionRequest, Subscription & SubscriptionGrant API
         register("/v2/domains/{domainIdentifier}/subscription-requests", "POST",
-                new CreateSubscriptionRequest(subscriptionRequestTable, subscriptionTable, assetTable, domainTable, projTable, mapper));
+                new CreateSubscriptionRequest(subscriptionRequestTable, subscriptionTable, assetTable,
+                        domainTable, projTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-requests", "GET",
                 new ListSubscriptionRequests(subscriptionRequestTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}", "GET",
@@ -230,38 +262,29 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 new DeleteSubscriptionRequest(subscriptionRequestTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}/accept", "PUT",
                 new AcceptSubscriptionRequest(subscriptionRequestTable, subscriptionTable, subscriptionTargetTable,
-                        subscriptionGrantTable, assetTable, domainTable, projTable, mapper));
+                        subscriptionGrantTable, assetTable, domainTable, projTable, projectMembershipTable,
+                        userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}/reject", "PUT",
-                new RejectSubscriptionRequest(subscriptionRequestTable, mapper));
+                new RejectSubscriptionRequest(subscriptionRequestTable, projectMembershipTable, userProfileTable, mapper));
 
         register("/v2/domains/{domainIdentifier}/subscriptions", "GET",
                 new ListSubscriptions(subscriptionTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscriptions/{identifier}/cancel", "PUT",
-                new CancelSubscription(subscriptionTable, subscriptionGrantTable, mapper));
+                new CancelSubscription(subscriptionTable, subscriptionGrantTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscriptions/{identifier}/revoke", "PUT",
-                new RevokeSubscription(subscriptionTable, subscriptionGrantTable, mapper));
+                new RevokeSubscription(subscriptionTable, subscriptionGrantTable, projectMembershipTable, userProfileTable, mapper));
 
         register("/v2/domains/{domainIdentifier}/subscription-grants", "POST",
                 new CreateSubscriptionGrant(subscriptionGrantTable, subscriptionTable, subscriptionTargetTable,
-                        assetTable, domainTable, environmentTable, mapper));
+                        assetTable, domainTable, environmentTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-grants", "GET",
                 new ListSubscriptionGrants(subscriptionGrantTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-grants/{identifier}", "GET",
                 new GetSubscriptionGrant(subscriptionGrantTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-grants/{identifier}", "DELETE",
-                new DeleteSubscriptionGrant(subscriptionGrantTable, mapper));
+                new DeleteSubscriptionGrant(subscriptionGrantTable, environmentTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-grants/{identifier}/status/{assetIdentifier}", "PATCH",
                 new UpdateSubscriptionGrantStatus(subscriptionGrantTable, mapper));
-
-        // UserProfile API (/v2/domains/{domainIdentifier}/user-profiles)
-        register("/v2/domains/{domainIdentifier}/user-profiles", "POST",
-                new CreateUserProfile(userProfileTable, domainTable, mapper));
-        register("/v2/domains/{domainIdentifier}/user-profiles/{userIdentifier}", "GET",
-                new GetUserProfile(userProfileTable, mapper));
-        register("/v2/domains/{domainIdentifier}/user-profiles/{userIdentifier}", "PUT",
-                new UpdateUserProfile(userProfileTable, domainTable, mapper));
-        register("/v2/domains/{domainIdentifier}/search-user-profiles", "POST",
-                new SearchUserProfiles(userProfileTable, domainTable, mapper));
     }
 
     @Override

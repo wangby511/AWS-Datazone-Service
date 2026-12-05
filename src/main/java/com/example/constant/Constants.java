@@ -15,6 +15,7 @@ public class Constants {
     public static final String GSI_BY_SUBSCRIPTION = "by-subscription";
     public static final String GSI_BY_TARGET = "by-target";
     public static final String GSI_BY_USER_KEY = "by-user-key";
+    public static final String GSI_BY_MEMBER = "by-member";
 
     public static final String CALLER_USER_HEADER = "x-datazone-user-id";
     public static final String DEFAULT_SYSTEM_CALLER = "SYSTEM";

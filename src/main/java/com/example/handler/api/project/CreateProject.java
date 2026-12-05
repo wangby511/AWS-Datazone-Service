@@ -7,8 +7,15 @@ import com.example.dto.CreateProjectRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
+import com.example.model.ProjectMembership.MemberDetails;
+import com.example.model.ProjectMembership.UserDetails;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.ProjectStatus;
+import com.example.model.StatusEnums.UserDesignation;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -27,11 +34,24 @@ public class CreateProject implements RouteHandler {
 
     private final DynamoDbTable<Project> projectTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CreateProject(DynamoDbTable<Project> projectTable, DynamoDbTable<Domain> domainTable, ObjectMapper mapper) {
+        this(projectTable, domainTable, null, null, mapper);
+    }
+
+    public CreateProject(
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.projectTable = projectTable;
         this.domainTable = domainTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -82,8 +102,10 @@ public class CreateProject implements RouteHandler {
                     ? reqBody.getDomainUnitId()
                     : domain.getRootDomainUnitId();
 
+            String caller = CallerContextUtils.resolveCallerId(request);
+            String projectId = IdUtils.generateProjectId();
             Project project = Project.builder()
-                    .id(IdUtils.generateProjectId())
+                    .id(projectId)
                     .domainId(domainIdentifier)
                     .domainUnitId(domainUnitId)
                     .name(reqBody.getName())
@@ -92,11 +114,29 @@ public class CreateProject implements RouteHandler {
                     .projectProfileId(reqBody.getProjectProfileId())
                     .projectStatus(ProjectStatus.ACTIVE)
                     .createdAt(now)
-                    .createdBy("SYSTEM")
+                    .createdBy(caller)
                     .lastUpdatedAt(now)
                     .build();
 
             projectTable.putItem(project);
+
+            // Auto-assign authenticated creator as initial PROJECT_OWNER if they have a UserProfile in this Domain
+            if (!CallerContextUtils.isSystemCaller(request) && membershipTable != null && userProfileTable != null) {
+                UserProfile creatorProfile = AuthorizationUtils.resolveUserProfile(userProfileTable, domainIdentifier, caller);
+                if (creatorProfile != null) {
+                    membershipTable.putItem(ProjectMembership.builder()
+                            .projectId(projectId)
+                            .memberKey(IdUtils.buildMemberKey(creatorProfile.getId(), null))
+                            .domainId(domainIdentifier)
+                            .memberDetails(MemberDetails.builder()
+                                    .user(UserDetails.builder().userId(creatorProfile.getId()).build())
+                                    .build())
+                            .designation(UserDesignation.PROJECT_OWNER)
+                            .createdAt(now)
+                            .createdBy(caller)
+                            .build());
+                }
+            }
 
             return ResponseUtils.json(201, project, mapper);
         } catch (Exception e) {

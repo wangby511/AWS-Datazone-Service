@@ -8,8 +8,11 @@ import com.example.handler.api.RouteHandler;
 import com.example.model.CustomParameter;
 import com.example.model.Domain;
 import com.example.model.Environment;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.EnvironmentStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,14 +32,27 @@ public class UpdateEnvironment implements RouteHandler {
 
     private final DynamoDbTable<Environment> environmentTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public UpdateEnvironment(
             DynamoDbTable<Environment> environmentTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
+        this(environmentTable, domainTable, null, null, mapper);
+    }
+
+    public UpdateEnvironment(
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.environmentTable = environmentTable;
         this.domainTable = domainTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -88,6 +104,13 @@ public class UpdateEnvironment implements RouteHandler {
             if (existing.getStatus() == EnvironmentStatus.DELETING || existing.getStatus() == EnvironmentStatus.DELETED) {
                 return ResponseUtils.conflictError(
                         "Cannot update environment in status " + existing.getStatus() + ".", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, existing.getProjectId(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             if (reqBody.getName() != null && !reqBody.getName().equals(existing.getName())) {

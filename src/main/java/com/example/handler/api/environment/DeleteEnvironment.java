@@ -6,10 +6,13 @@ import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.DataSource;
 import com.example.model.Environment;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.SubscriptionGrantStatus;
 import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionGrant.SubscribedAsset;
 import com.example.model.SubscriptionTarget;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -25,6 +28,8 @@ public class DeleteEnvironment implements RouteHandler {
     private final DynamoDbTable<DataSource> dataSourceTable;
     private final DynamoDbTable<SubscriptionTarget> subscriptionTargetTable;
     private final DynamoDbTable<SubscriptionGrant> subscriptionGrantTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public DeleteEnvironment(
@@ -33,10 +38,23 @@ public class DeleteEnvironment implements RouteHandler {
             DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
             DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
             ObjectMapper mapper) {
+        this(environmentTable, dataSourceTable, subscriptionTargetTable, subscriptionGrantTable, null, null, mapper);
+    }
+
+    public DeleteEnvironment(
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.environmentTable = environmentTable;
         this.dataSourceTable = dataSourceTable;
         this.subscriptionTargetTable = subscriptionTargetTable;
         this.subscriptionGrantTable = subscriptionGrantTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -61,6 +79,13 @@ public class DeleteEnvironment implements RouteHandler {
             Environment environment = environmentTable.getItem(Key.builder().partitionValue(identifier).build());
             if (environment == null || !domainIdentifier.equals(environment.getDomainId())) {
                 return ResponseUtils.notFoundError("Environment not found in this domain.", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, environment.getProjectId(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             QueryEnhancedRequest byEnv = QueryEnhancedRequest.builder()

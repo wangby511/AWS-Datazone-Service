@@ -11,9 +11,13 @@ import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.EnvironmentStatus;
 import com.example.model.StatusEnums.ProjectStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -36,6 +40,8 @@ public class CreateEnvironment implements RouteHandler {
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<Project> projectTable;
     private final DynamoDbTable<EnvironmentProfile> envProfileTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CreateEnvironment(
@@ -44,10 +50,23 @@ public class CreateEnvironment implements RouteHandler {
             DynamoDbTable<Project> projectTable,
             DynamoDbTable<EnvironmentProfile> envProfileTable,
             ObjectMapper mapper) {
+        this(environmentTable, domainTable, projectTable, envProfileTable, null, null, mapper);
+    }
+
+    public CreateEnvironment(
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.environmentTable = environmentTable;
         this.domainTable = domainTable;
         this.projectTable = projectTable;
         this.envProfileTable = envProfileTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -125,6 +144,13 @@ public class CreateEnvironment implements RouteHandler {
                         "Cannot create environment when project status is " + project.getProjectStatus() + ".", mapper);
             }
 
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, reqBody.getProjectIdentifier(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
+            }
+
             // Cross-resource check 3 (when profile is provided): EnvironmentProfile must belong to Domain & Project
             EnvironmentProfile profile = null;
             if (hasProfile) {
@@ -180,7 +206,7 @@ public class CreateEnvironment implements RouteHandler {
                     .glossaryTerms(reqBody.getGlossaryTerms())
                     .userParameters(mappedParams)
                     .createdAt(now)
-                    .createdBy("SYSTEM")
+                    .createdBy(CallerContextUtils.resolveCallerId(request))
                     .updatedAt(now)
                     .build();
 

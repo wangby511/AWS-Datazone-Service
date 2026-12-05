@@ -5,9 +5,12 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.ListingStatus;
 import com.example.model.StatusEnums.SubscriptionStatus;
 import com.example.model.Subscription;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -21,14 +24,27 @@ public class DeleteAsset implements RouteHandler {
 
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<Subscription> subscriptionTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public DeleteAsset(
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<Subscription> subscriptionTable,
             ObjectMapper mapper) {
+        this(assetTable, subscriptionTable, null, null, mapper);
+    }
+
+    public DeleteAsset(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.subscriptionTable = subscriptionTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -57,6 +73,13 @@ public class DeleteAsset implements RouteHandler {
 
             if (latest == null || !domainIdentifier.equals(latest.getDomainId())) {
                 return ResponseUtils.notFoundError("Asset not found in this domain.", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, latest.getOwningProjectId(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             // Cannot delete an asset that currently has an ACTIVE published listing

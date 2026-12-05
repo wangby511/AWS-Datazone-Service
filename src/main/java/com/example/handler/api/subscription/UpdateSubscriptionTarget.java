@@ -6,9 +6,12 @@ import com.example.constant.Constants;
 import com.example.dto.UpdateSubscriptionTargetRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.SubscriptionGrantCreationMode;
 import com.example.model.SubscriptionTarget;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,14 +25,27 @@ public class UpdateSubscriptionTarget implements RouteHandler {
 
     private final DynamoDbTable<SubscriptionTarget> targetTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public UpdateSubscriptionTarget(
             DynamoDbTable<SubscriptionTarget> targetTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
+        this(targetTable, domainTable, null, null, mapper);
+    }
+
+    public UpdateSubscriptionTarget(
+            DynamoDbTable<SubscriptionTarget> targetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.targetTable = targetTable;
         this.domainTable = domainTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -97,6 +113,13 @@ public class UpdateSubscriptionTarget implements RouteHandler {
                     || !domainIdentifier.equals(existing.getDomainId())
                     || !environmentIdentifier.equals(existing.getEnvironmentId())) {
                 return ResponseUtils.notFoundError("Subscription target not found in this environment.", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, existing.getProjectId(),
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             if (reqBody.getName() != null) {

@@ -8,6 +8,7 @@ import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
 import com.example.model.Domain;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.ListingStatus;
 import com.example.model.StatusEnums.ProjectStatus;
@@ -20,6 +21,9 @@ import com.example.model.SubscribedPrincipal;
 import com.example.model.SubscribedPrincipal.SubscribedProject;
 import com.example.model.Subscription;
 import com.example.model.SubscriptionRequest;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -40,6 +44,8 @@ public class CreateSubscriptionRequest implements RouteHandler {
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<Project> projectTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CreateSubscriptionRequest(
@@ -49,11 +55,25 @@ public class CreateSubscriptionRequest implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
+        this(requestTable, subscriptionTable, assetTable, domainTable, projectTable, null, null, mapper);
+    }
+
+    public CreateSubscriptionRequest(
+            DynamoDbTable<SubscriptionRequest> requestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.requestTable = requestTable;
         this.subscriptionTable = subscriptionTable;
         this.assetTable = assetTable;
         this.domainTable = domainTable;
         this.projectTable = projectTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -123,6 +143,14 @@ public class CreateSubscriptionRequest implements RouteHandler {
                         mapper);
             }
 
+            // RBAC check: caller must be PROJECT_OWNER or PROJECT_CONTRIBUTOR of consumer project
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, consumerProjectId,
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
+            }
+
             // Cross-resource check 3: Target Listing exists in Domain & is ACTIVE
             Asset listedAsset = findAssetByListingId(listingId);
             if (listedAsset == null || !domainIdentifier.equals(listedAsset.getDomainId()) || listedAsset.getListing() == null) {
@@ -178,6 +206,7 @@ public class CreateSubscriptionRequest implements RouteHandler {
                     .build();
 
             String now = Instant.now().toString();
+            String caller = CallerContextUtils.resolveCallerId(request);
             SubscriptionRequest subRequest = SubscriptionRequest.builder()
                     .id(IdUtils.generateSubscriptionRequestId())
                     .domainId(domainIdentifier)
@@ -189,7 +218,7 @@ public class CreateSubscriptionRequest implements RouteHandler {
                     .subscribedListings(List.of(subscribedListing))
                     .subscribedPrincipals(List.of(subscribedPrincipal))
                     .createdAt(now)
-                    .createdBy("SYSTEM")
+                    .createdBy(caller)
                     .updatedAt(now)
                     .build();
 

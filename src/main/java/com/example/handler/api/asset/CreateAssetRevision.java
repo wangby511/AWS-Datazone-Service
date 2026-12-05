@@ -10,8 +10,12 @@ import com.example.model.Asset;
 import com.example.model.Domain;
 import com.example.model.FormOutput;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.ProjectStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -29,6 +33,8 @@ public class CreateAssetRevision implements RouteHandler {
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<Project> projectTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CreateAssetRevision(
@@ -36,9 +42,21 @@ public class CreateAssetRevision implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
+        this(assetTable, domainTable, projectTable, null, null, mapper);
+    }
+
+    public CreateAssetRevision(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.domainTable = domainTable;
         this.projectTable = projectTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -117,6 +135,13 @@ public class CreateAssetRevision implements RouteHandler {
                 return ResponseUtils.conflictError("Owning project is not active.", mapper);
             }
 
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, latest.getOwningProjectId(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
+            }
+
             int currentRev = Integer.parseInt(latest.getRevision());
             String nextRevision = String.valueOf(currentRev + 1);
             String now = Instant.now().toString();
@@ -132,7 +157,7 @@ public class CreateAssetRevision implements RouteHandler {
                     .formsOutput(formsOutput != null ? formsOutput : latest.getFormsOutput())
                     .glossaryTerms(reqBody.getGlossaryTerms() != null ? reqBody.getGlossaryTerms() : latest.getGlossaryTerms())
                     .createdAt(now)
-                    .createdBy("SYSTEM")
+                    .createdBy(CallerContextUtils.resolveCallerId(request))
                     .build();
 
             Asset revRecord = updatedBase.toBuilder()

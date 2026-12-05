@@ -6,16 +6,21 @@ import com.example.constant.Constants;
 import com.example.dto.UpdateUserProfileRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
+import com.example.model.StatusEnums.UserDesignation;
 import com.example.model.StatusEnums.UserProfileStatus;
 import com.example.model.StatusEnums.UserProfileType;
 import com.example.model.UserProfile;
 import com.example.utils.AuthorizationUtils;
+import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 import software.amazon.awssdk.enhanced.dynamodb.Key;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 
 import java.time.Instant;
 import java.util.Map;
@@ -24,14 +29,24 @@ public class UpdateUserProfile implements RouteHandler {
 
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
     private final ObjectMapper mapper;
 
     public UpdateUserProfile(
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
+        this(userProfileTable, domainTable, null, mapper);
+    }
+
+    public UpdateUserProfile(
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            ObjectMapper mapper) {
         this.userProfileTable = userProfileTable;
         this.domainTable = domainTable;
+        this.membershipTable = membershipTable;
         this.mapper = mapper;
     }
 
@@ -93,6 +108,18 @@ public class UpdateUserProfile implements RouteHandler {
                 return ResponseUtils.notFoundError("User profile not found in this domain.", mapper);
             }
 
+            // Governance invariant: cannot deactivate or unassign a user who is the last PROJECT_OWNER of a project
+            if ((newStatus == UserProfileStatus.DEACTIVATED || newStatus == UserProfileStatus.NOT_ASSIGNED)
+                    && membershipTable != null) {
+                String soleOwnerProject = findProjectWhereSoleOwner(domainIdentifier, existing.getId());
+                if (soleOwnerProject != null) {
+                    return ResponseUtils.conflictError(
+                            "Cannot set user profile status to " + newStatus
+                                    + " while user is the last PROJECT_OWNER of project '" + soleOwnerProject + "'.",
+                            mapper);
+                }
+            }
+
             existing.setStatus(newStatus);
             existing.setUpdatedAt(Instant.now().toString());
             userProfileTable.putItem(existing);
@@ -101,5 +128,22 @@ public class UpdateUserProfile implements RouteHandler {
         } catch (Exception e) {
             return ResponseUtils.internalError("Error updating user profile: " + e.getMessage(), mapper);
         }
+    }
+
+    private String findProjectWhereSoleOwner(String domainId, String userProfileId) {
+        String memberKey = IdUtils.buildMemberKey(userProfileId, null);
+        QueryEnhancedRequest byMember = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(memberKey).build()))
+                .build();
+        for (var page : membershipTable.index(Constants.GSI_BY_MEMBER).query(byMember)) {
+            for (ProjectMembership m : page.items()) {
+                if (domainId.equals(m.getDomainId()) && m.getDesignation() == UserDesignation.PROJECT_OWNER) {
+                    if (AuthorizationUtils.countProjectOwners(membershipTable, m.getProjectId()) <= 1) {
+                        return m.getProjectId();
+                    }
+                }
+            }
+        }
+        return null;
     }
 }

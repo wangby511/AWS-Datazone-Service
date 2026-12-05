@@ -5,8 +5,12 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.dto.DecisionCommentRequest;
 import com.example.handler.api.RouteHandler;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.SubscriptionRequestStatus;
 import com.example.model.SubscriptionRequest;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,10 +23,22 @@ import java.util.Map;
 public class RejectSubscriptionRequest implements RouteHandler {
 
     private final DynamoDbTable<SubscriptionRequest> requestTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public RejectSubscriptionRequest(DynamoDbTable<SubscriptionRequest> requestTable, ObjectMapper mapper) {
+        this(requestTable, null, null, mapper);
+    }
+
+    public RejectSubscriptionRequest(
+            DynamoDbTable<SubscriptionRequest> requestTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.requestTable = requestTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -63,12 +79,21 @@ public class RejectSubscriptionRequest implements RouteHandler {
                         mapper);
             }
 
+            // RBAC check: caller must hold PROJECT_OWNER on the approver (producer) project
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, subReq.getApproverProjectId(),
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
+            }
+
             String now = Instant.now().toString();
+            String caller = CallerContextUtils.resolveCallerId(request);
             subReq.setStatus(SubscriptionRequestStatus.REJECTED);
             subReq.setDecisionComment(reqBody.getDecisionComment());
-            subReq.setReviewerId("SYSTEM");
+            subReq.setReviewerId(caller);
             subReq.setUpdatedAt(now);
-            subReq.setUpdatedBy("SYSTEM");
+            subReq.setUpdatedBy(caller);
 
             requestTable.putItem(subReq);
 

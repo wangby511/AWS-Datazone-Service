@@ -204,4 +204,15 @@ public class StatusEnums {
         ACTIVATED,
         DEACTIVATED
     }
+
+    /**
+     * ProjectMembership 角色指派（对齐 AWS DataZone UserDesignation）。
+     */
+    public static enum UserDesignation {
+        PROJECT_OWNER,
+        PROJECT_CONTRIBUTOR,
+        PROJECT_CATALOG_VIEWER,
+        PROJECT_CATALOG_CONSUMER,
+        PROJECT_CATALOG_STEWARD
+    }
 }

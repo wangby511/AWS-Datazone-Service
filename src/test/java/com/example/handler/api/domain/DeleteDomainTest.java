@@ -11,6 +11,7 @@ import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.Subscription;
 import com.example.model.SubscriptionGrant;
@@ -88,6 +89,10 @@ class DeleteDomainTest {
     private DynamoDbTable<UserProfile> mockUserProfileTable;
     @Mock
     private DynamoDbIndex<UserProfile> mockUserProfileIndex;
+    @Mock
+    private DynamoDbTable<ProjectMembership> mockProjectMembershipTable;
+    @Mock
+    private DynamoDbIndex<ProjectMembership> mockProjectMembershipIndex;
 
     private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private DeleteDomain handler;
@@ -100,7 +105,7 @@ class DeleteDomainTest {
                 mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
                 mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
                 mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
-                mockUserProfileTable, objectMapper);
+                mockUserProfileTable, mockProjectMembershipTable, objectMapper);
     }
 
     @SuppressWarnings("unchecked")
@@ -168,7 +173,7 @@ class DeleteDomainTest {
     }
 
     @Test
-    void testCascadeDeleteRemovesEntire12TableHierarchy() {
+    void testCascadeDeleteRemovesEntire13TableHierarchy() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
 
@@ -191,6 +196,8 @@ class DeleteDomainTest {
                 List.of(Environment.builder().id("env-1").domainId(VALID_DOMAIN_ID).build()));
         stubIndexQuery(mockEnvProfileTable, mockEnvProfileIndex,
                 List.of(EnvironmentProfile.builder().id("prof-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockProjectMembershipTable, mockProjectMembershipIndex,
+                List.of(ProjectMembership.builder().projectId("proj-1").memberKey("USER#u1").domainId(VALID_DOMAIN_ID).build()));
         stubIndexQuery(mockProjectTable, mockProjectIndex,
                 List.of(Project.builder().id("proj-1").domainId(VALID_DOMAIN_ID).build()));
         stubIndexQuery(mockUserProfileTable, mockUserProfileIndex,
@@ -210,6 +217,7 @@ class DeleteDomainTest {
         verify(mockAssetTable, times(2)).deleteItem(any(Key.class));
         verify(mockEnvironmentTable, times(1)).deleteItem(any(Key.class));
         verify(mockEnvProfileTable, times(1)).deleteItem(any(Key.class));
+        verify(mockProjectMembershipTable, times(1)).deleteItem(any(Key.class));
         verify(mockProjectTable, times(1)).deleteItem(any(Key.class));
         verify(mockUserProfileTable, times(1)).deleteItem(any(Key.class));
         verify(mockDomainTable, times(1)).deleteItem(any(Key.class));

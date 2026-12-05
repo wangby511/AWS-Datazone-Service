@@ -11,11 +11,14 @@ import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.FormOutput;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DataSourceStatus;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.EnableSetting;
 import com.example.model.StatusEnums.EnvironmentStatus;
 import com.example.model.StatusEnums.ProjectStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -38,6 +41,8 @@ public class CreateDataSource implements RouteHandler {
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<Project> projectTable;
     private final DynamoDbTable<Environment> environmentTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CreateDataSource(
@@ -46,10 +51,23 @@ public class CreateDataSource implements RouteHandler {
             DynamoDbTable<Project> projectTable,
             DynamoDbTable<Environment> environmentTable,
             ObjectMapper mapper) {
+        this(dataSourceTable, domainTable, projectTable, environmentTable, null, null, mapper);
+    }
+
+    public CreateDataSource(
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.dataSourceTable = dataSourceTable;
         this.domainTable = domainTable;
         this.projectTable = projectTable;
         this.environmentTable = environmentTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -135,6 +153,13 @@ public class CreateDataSource implements RouteHandler {
             if (project.getProjectStatus() != ProjectStatus.ACTIVE) {
                 return ResponseUtils.conflictError(
                         "Cannot create data source when project status is " + project.getProjectStatus() + ".", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, reqBody.getProjectIdentifier(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             // Cross-resource check 3: when environmentIdentifier provided, Environment must exist in Domain, belong to Project & be ACTIVE

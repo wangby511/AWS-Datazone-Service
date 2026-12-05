@@ -9,10 +9,13 @@ import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
 import com.example.model.AssetListingDetails;
 import com.example.model.Domain;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.ChangeAction;
 import com.example.model.StatusEnums.ChangeEntityType;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.ListingStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -26,14 +29,27 @@ public class CreateListingChangeSet implements RouteHandler {
 
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CreateListingChangeSet(
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
+        this(assetTable, domainTable, null, null, mapper);
+    }
+
+    public CreateListingChangeSet(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.domainTable = domainTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -108,6 +124,14 @@ public class CreateListingChangeSet implements RouteHandler {
                     .build());
             if (latest == null || !domainIdentifier.equals(latest.getDomainId())) {
                 return ResponseUtils.notFoundError("Asset not found in this domain.", mapper);
+            }
+
+            // RBAC check: caller must be PROJECT_OWNER or PROJECT_CONTRIBUTOR of asset's owning project
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, latest.getOwningProjectId(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             if (reqBody.getEntityRevision() != null && !reqBody.getEntityRevision().isBlank()) {

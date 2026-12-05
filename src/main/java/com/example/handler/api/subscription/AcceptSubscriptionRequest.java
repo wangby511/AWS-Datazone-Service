@@ -8,6 +8,7 @@ import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
 import com.example.model.Domain;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.ListingStatus;
 import com.example.model.StatusEnums.ProjectStatus;
@@ -25,6 +26,9 @@ import com.example.model.SubscriptionGrant.ListingRevision;
 import com.example.model.SubscriptionGrant.SubscribedAsset;
 import com.example.model.SubscriptionRequest;
 import com.example.model.SubscriptionTarget;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -47,6 +51,8 @@ public class AcceptSubscriptionRequest implements RouteHandler {
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<Project> projectTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public AcceptSubscriptionRequest(
@@ -58,6 +64,21 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
+        this(requestTable, subscriptionTable, targetTable, grantTable, assetTable,
+                domainTable, projectTable, null, null, mapper);
+    }
+
+    public AcceptSubscriptionRequest(
+            DynamoDbTable<SubscriptionRequest> requestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionTarget> targetTable,
+            DynamoDbTable<SubscriptionGrant> grantTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.requestTable = requestTable;
         this.subscriptionTable = subscriptionTable;
         this.targetTable = targetTable;
@@ -65,6 +86,8 @@ public class AcceptSubscriptionRequest implements RouteHandler {
         this.assetTable = assetTable;
         this.domainTable = domainTable;
         this.projectTable = projectTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -112,6 +135,14 @@ public class AcceptSubscriptionRequest implements RouteHandler {
                 return ResponseUtils.conflictError(
                         "Only PENDING subscription requests can be accepted (current status: " + subReq.getStatus() + ").",
                         mapper);
+            }
+
+            // RBAC check: caller must hold PROJECT_OWNER on the approver (producer) project
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, subReq.getApproverProjectId(),
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             // Re-validate consumer project is still ACTIVE
@@ -163,13 +194,14 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             autoCreateGrants(domainIdentifier, subscriptionId, subReq.getRequesterProjectId(),
                     subscribedListing, listedAsset, now);
 
+            String caller = CallerContextUtils.resolveCallerId(request);
             // Transition SubscriptionRequest to ACCEPTED and link the created Subscription
             subReq.setStatus(SubscriptionRequestStatus.ACCEPTED);
             subReq.setDecisionComment(reqBody.getDecisionComment());
-            subReq.setReviewerId("SYSTEM");
+            subReq.setReviewerId(caller);
             subReq.setExistingSubscriptionId(subscriptionId);
             subReq.setUpdatedAt(now);
-            subReq.setUpdatedBy("SYSTEM");
+            subReq.setUpdatedBy(caller);
 
             requestTable.putItem(subReq);
 

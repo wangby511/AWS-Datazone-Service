@@ -5,11 +5,15 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.dto.RevokeSubscriptionRequest;
 import com.example.handler.api.RouteHandler;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.SubscriptionGrantStatus;
 import com.example.model.StatusEnums.SubscriptionStatus;
 import com.example.model.Subscription;
 import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionGrant.SubscribedAsset;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -25,14 +29,27 @@ public class RevokeSubscription implements RouteHandler {
 
     private final DynamoDbTable<Subscription> subscriptionTable;
     private final DynamoDbTable<SubscriptionGrant> grantTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public RevokeSubscription(
             DynamoDbTable<Subscription> subscriptionTable,
             DynamoDbTable<SubscriptionGrant> grantTable,
             ObjectMapper mapper) {
+        this(subscriptionTable, grantTable, null, null, mapper);
+    }
+
+    public RevokeSubscription(
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionGrant> grantTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.subscriptionTable = subscriptionTable;
         this.grantTable = grantTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -72,13 +89,21 @@ public class RevokeSubscription implements RouteHandler {
                         "Cannot revoke subscription in status " + existing.getStatus() + ".", mapper);
             }
 
+            // Approver (producer) project PROJECT_OWNER can revoke the subscription
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, existing.getApproverProjectId(),
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
+            }
+
             String now = Instant.now().toString();
             existing.setStatus(SubscriptionStatus.REVOKED);
             if (reqBody.getRetainPermissions() != null) {
                 existing.setRetainPermissions(reqBody.getRetainPermissions());
             }
             existing.setUpdatedAt(now);
-            existing.setUpdatedBy("SYSTEM");
+            existing.setUpdatedBy(CallerContextUtils.resolveCallerId(request));
 
             subscriptionTable.putItem(existing);
 

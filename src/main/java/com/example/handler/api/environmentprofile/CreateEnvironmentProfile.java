@@ -9,8 +9,12 @@ import com.example.model.CustomParameter;
 import com.example.model.Domain;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.ProjectStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -32,6 +36,8 @@ public class CreateEnvironmentProfile implements RouteHandler {
     private final DynamoDbTable<EnvironmentProfile> envProfileTable;
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<Project> projectTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CreateEnvironmentProfile(
@@ -39,9 +45,21 @@ public class CreateEnvironmentProfile implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
+        this(envProfileTable, domainTable, projectTable, null, null, mapper);
+    }
+
+    public CreateEnvironmentProfile(
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.envProfileTable = envProfileTable;
         this.domainTable = domainTable;
         this.projectTable = projectTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -111,6 +129,13 @@ public class CreateEnvironmentProfile implements RouteHandler {
                         "Cannot create environment profile when project status is " + project.getProjectStatus() + ".", mapper);
             }
 
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, reqBody.getProjectIdentifier(),
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
+            }
+
             // Uniqueness check: profile name unique within the Domain
             if (profileNameExistsInDomain(domainIdentifier, reqBody.getName())) {
                 return ResponseUtils.conflictError(
@@ -136,7 +161,7 @@ public class CreateEnvironmentProfile implements RouteHandler {
                     .awsAccountRegion(awsAccountRegion)
                     .userParameters(normalizeProfileParameters(reqBody.getUserParameters()))
                     .createdAt(now)
-                    .createdBy("SYSTEM")
+                    .createdBy(CallerContextUtils.resolveCallerId(request))
                     .updatedAt(now)
                     .build();
 

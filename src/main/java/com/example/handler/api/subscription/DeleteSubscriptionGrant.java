@@ -4,7 +4,11 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
+import com.example.model.Environment;
+import com.example.model.ProjectMembership;
 import com.example.model.SubscriptionGrant;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -15,10 +19,25 @@ import java.util.Map;
 public class DeleteSubscriptionGrant implements RouteHandler {
 
     private final DynamoDbTable<SubscriptionGrant> grantTable;
+    private final DynamoDbTable<Environment> environmentTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public DeleteSubscriptionGrant(DynamoDbTable<SubscriptionGrant> grantTable, ObjectMapper mapper) {
+        this(grantTable, null, null, null, mapper);
+    }
+
+    public DeleteSubscriptionGrant(
+            DynamoDbTable<SubscriptionGrant> grantTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.grantTable = grantTable;
+        this.environmentTable = environmentTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -43,6 +62,18 @@ public class DeleteSubscriptionGrant implements RouteHandler {
             SubscriptionGrant existing = grantTable.getItem(Key.builder().partitionValue(identifier).build());
             if (existing == null || !domainIdentifier.equals(existing.getDomainId())) {
                 return ResponseUtils.notFoundError("Subscription grant not found in this domain.", mapper);
+            }
+
+            if (environmentTable != null && existing.getEnvironmentId() != null) {
+                Environment env = environmentTable.getItem(Key.builder().partitionValue(existing.getEnvironmentId()).build());
+                if (env != null) {
+                    String denied = AuthorizationUtils.checkProjectPermission(
+                            request, domainIdentifier, env.getProjectId(),
+                            AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+                    if (denied != null) {
+                        return ResponseUtils.accessDeniedError(denied, mapper);
+                    }
+                }
             }
 
             grantTable.deleteItem(Key.builder().partitionValue(identifier).build());

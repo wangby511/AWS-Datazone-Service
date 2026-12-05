@@ -9,11 +9,14 @@ import com.example.model.DataSource;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.SubscriptionRequestStatus;
 import com.example.model.StatusEnums.SubscriptionStatus;
 import com.example.model.Subscription;
 import com.example.model.SubscriptionRequest;
 import com.example.model.SubscriptionTarget;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -33,6 +36,8 @@ public class DeleteProject implements RouteHandler {
     private final DynamoDbTable<SubscriptionTarget> subscriptionTargetTable;
     private final DynamoDbTable<Subscription> subscriptionTable;
     private final DynamoDbTable<SubscriptionRequest> subscriptionRequestTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public DeleteProject(
@@ -45,6 +50,22 @@ public class DeleteProject implements RouteHandler {
             DynamoDbTable<Subscription> subscriptionTable,
             DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
             ObjectMapper mapper) {
+        this(projectTable, environmentTable, envProfileTable, assetTable, dataSourceTable,
+                subscriptionTargetTable, subscriptionTable, subscriptionRequestTable, null, null, mapper);
+    }
+
+    public DeleteProject(
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.projectTable = projectTable;
         this.environmentTable = environmentTable;
         this.envProfileTable = envProfileTable;
@@ -53,6 +74,8 @@ public class DeleteProject implements RouteHandler {
         this.subscriptionTargetTable = subscriptionTargetTable;
         this.subscriptionTable = subscriptionTable;
         this.subscriptionRequestTable = subscriptionRequestTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -89,6 +112,13 @@ public class DeleteProject implements RouteHandler {
 
             if (project == null || !domainIdentifier.equals(project.getDomainId())) {
                 return ResponseUtils.notFoundError("Project not found in this domain.", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, identifier,
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             if (!skipDeletionCheck) {
@@ -153,6 +183,21 @@ public class DeleteProject implements RouteHandler {
                     return ResponseUtils.conflictError(
                             "Project cannot be deleted while assets still exist. Delete assets first or pass skipDeletionCheck=true.",
                             mapper);
+                }
+            }
+
+            // Clean up all ProjectMembership records for this project
+            if (membershipTable != null) {
+                QueryEnhancedRequest allMembers = QueryEnhancedRequest.builder()
+                        .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(identifier).build()))
+                        .build();
+                for (var page : membershipTable.query(allMembers)) {
+                    for (ProjectMembership member : page.items()) {
+                        membershipTable.deleteItem(Key.builder()
+                                .partitionValue(member.getProjectId())
+                                .sortValue(member.getMemberKey())
+                                .build());
+                    }
                 }
             }
 

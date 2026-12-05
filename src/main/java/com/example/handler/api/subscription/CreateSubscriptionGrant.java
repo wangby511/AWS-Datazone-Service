@@ -8,6 +8,7 @@ import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
 import com.example.model.Domain;
 import com.example.model.Environment;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.EnvironmentStatus;
 import com.example.model.StatusEnums.SubscriptionGrantCreationMode;
@@ -20,6 +21,9 @@ import com.example.model.SubscriptionGrant.GrantedEntity;
 import com.example.model.SubscriptionGrant.ListingRevision;
 import com.example.model.SubscriptionGrant.SubscribedAsset;
 import com.example.model.SubscriptionTarget;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -41,6 +45,8 @@ public class CreateSubscriptionGrant implements RouteHandler {
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<Environment> environmentTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CreateSubscriptionGrant(
@@ -51,12 +57,27 @@ public class CreateSubscriptionGrant implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<Environment> environmentTable,
             ObjectMapper mapper) {
+        this(grantTable, subscriptionTable, targetTable, assetTable, domainTable, environmentTable, null, null, mapper);
+    }
+
+    public CreateSubscriptionGrant(
+            DynamoDbTable<SubscriptionGrant> grantTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionTarget> targetTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.grantTable = grantTable;
         this.subscriptionTable = subscriptionTable;
         this.targetTable = targetTable;
         this.assetTable = assetTable;
         this.domainTable = domainTable;
         this.environmentTable = environmentTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -116,6 +137,13 @@ public class CreateSubscriptionGrant implements RouteHandler {
             if (env.getStatus() != EnvironmentStatus.ACTIVE) {
                 return ResponseUtils.conflictError(
                         "Cannot create subscription grant when environment status is " + env.getStatus() + ".", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, env.getProjectId(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             // Cross-resource check 3: Optional SubscriptionTarget belongs to Domain & Environment
@@ -181,6 +209,7 @@ public class CreateSubscriptionGrant implements RouteHandler {
                     .grantedTimestamp(isManual ? null : now)
                     .build();
 
+            String caller = CallerContextUtils.resolveCallerId(request);
             SubscriptionGrant grant = SubscriptionGrant.builder()
                     .id(IdUtils.generateSubscriptionGrantId())
                     .domainId(domainIdentifier)
@@ -197,9 +226,9 @@ public class CreateSubscriptionGrant implements RouteHandler {
                             .build())
                     .assets(List.of(subscribedAsset))
                     .createdAt(now)
-                    .createdBy("SYSTEM")
+                    .createdBy(caller)
                     .updatedAt(now)
-                    .updatedBy("SYSTEM")
+                    .updatedBy(caller)
                     .build();
 
             grantTable.putItem(grant);

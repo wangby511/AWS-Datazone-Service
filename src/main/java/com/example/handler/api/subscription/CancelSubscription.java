@@ -4,11 +4,15 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.SubscriptionGrantStatus;
 import com.example.model.StatusEnums.SubscriptionStatus;
 import com.example.model.Subscription;
 import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionGrant.SubscribedAsset;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -23,14 +27,27 @@ public class CancelSubscription implements RouteHandler {
 
     private final DynamoDbTable<Subscription> subscriptionTable;
     private final DynamoDbTable<SubscriptionGrant> grantTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CancelSubscription(
             DynamoDbTable<Subscription> subscriptionTable,
             DynamoDbTable<SubscriptionGrant> grantTable,
             ObjectMapper mapper) {
+        this(subscriptionTable, grantTable, null, null, mapper);
+    }
+
+    public CancelSubscription(
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionGrant> grantTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.subscriptionTable = subscriptionTable;
         this.grantTable = grantTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -61,10 +78,18 @@ public class CancelSubscription implements RouteHandler {
                         "Cannot cancel subscription in status " + existing.getStatus() + ".", mapper);
             }
 
+            // Consumer project PROJECT_OWNER can cancel the subscription
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, existing.getOwningProjectId(),
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
+            }
+
             String now = Instant.now().toString();
             existing.setStatus(SubscriptionStatus.CANCELLED);
             existing.setUpdatedAt(now);
-            existing.setUpdatedBy("SYSTEM");
+            existing.setUpdatedBy(CallerContextUtils.resolveCallerId(request));
 
             subscriptionTable.putItem(existing);
 

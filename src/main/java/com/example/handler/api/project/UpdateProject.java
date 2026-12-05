@@ -7,8 +7,12 @@ import com.example.dto.UpdateProjectRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
 import com.example.model.Project;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.ProjectStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,11 +30,24 @@ public class UpdateProject implements RouteHandler {
 
     private final DynamoDbTable<Project> projectTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public UpdateProject(DynamoDbTable<Project> projectTable, DynamoDbTable<Domain> domainTable, ObjectMapper mapper) {
+        this(projectTable, domainTable, null, null, mapper);
+    }
+
+    public UpdateProject(
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.projectTable = projectTable;
         this.domainTable = domainTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -83,6 +100,13 @@ public class UpdateProject implements RouteHandler {
                 return ResponseUtils.conflictError("Cannot update project while it is being deleted.", mapper);
             }
 
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, identifier,
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
+            }
+
             if (reqBody.getName() != null && !reqBody.getName().equals(existing.getName())) {
                 if (projectNameExistsInDomain(domainIdentifier, reqBody.getName(), existing.getId())) {
                     return ResponseUtils.conflictError(
@@ -97,7 +121,7 @@ public class UpdateProject implements RouteHandler {
                 existing.setGlossaryTerms(reqBody.getGlossaryTerms());
             }
             existing.setLastUpdatedAt(Instant.now().toString());
-            existing.setLastUpdatedBy("SYSTEM");
+            existing.setLastUpdatedBy(CallerContextUtils.resolveCallerId(request));
 
             projectTable.putItem(existing);
 

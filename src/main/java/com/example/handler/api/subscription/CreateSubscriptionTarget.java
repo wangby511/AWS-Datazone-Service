@@ -7,11 +7,15 @@ import com.example.dto.CreateSubscriptionTargetRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
 import com.example.model.Environment;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.EnvironmentStatus;
 import com.example.model.StatusEnums.SubscriptionGrantCreationMode;
 import com.example.model.SubscriptionTarget;
 import com.example.model.SubscriptionTargetForm;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -31,6 +35,8 @@ public class CreateSubscriptionTarget implements RouteHandler {
     private final DynamoDbTable<SubscriptionTarget> targetTable;
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<Environment> environmentTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public CreateSubscriptionTarget(
@@ -38,9 +44,21 @@ public class CreateSubscriptionTarget implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<Environment> environmentTable,
             ObjectMapper mapper) {
+        this(targetTable, domainTable, environmentTable, null, null, mapper);
+    }
+
+    public CreateSubscriptionTarget(
+            DynamoDbTable<SubscriptionTarget> targetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.targetTable = targetTable;
         this.domainTable = domainTable;
         this.environmentTable = environmentTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -122,6 +140,13 @@ public class CreateSubscriptionTarget implements RouteHandler {
             if (env.getStatus() != EnvironmentStatus.ACTIVE) {
                 return ResponseUtils.conflictError(
                         "Cannot create subscription target when environment status is " + env.getStatus() + ".", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, env.getProjectId(),
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             if (targetNameExistsInEnvironment(environmentIdentifier, reqBody.getName())) {

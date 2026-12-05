@@ -8,7 +8,10 @@ import com.example.handler.api.RouteHandler;
 import com.example.model.CustomParameter;
 import com.example.model.Domain;
 import com.example.model.EnvironmentProfile;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -28,14 +31,27 @@ public class UpdateEnvironmentProfile implements RouteHandler {
 
     private final DynamoDbTable<EnvironmentProfile> envProfileTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public UpdateEnvironmentProfile(
             DynamoDbTable<EnvironmentProfile> envProfileTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
+        this(envProfileTable, domainTable, null, null, mapper);
+    }
+
+    public UpdateEnvironmentProfile(
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.envProfileTable = envProfileTable;
         this.domainTable = domainTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -91,6 +107,13 @@ public class UpdateEnvironmentProfile implements RouteHandler {
             EnvironmentProfile existing = envProfileTable.getItem(Key.builder().partitionValue(identifier).build());
             if (existing == null || !domainIdentifier.equals(existing.getDomainId())) {
                 return ResponseUtils.notFoundError("Environment profile not found in this domain.", mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, existing.getProjectId(),
+                    AuthorizationUtils.OWNER_ONLY, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             if (reqBody.getName() != null && !reqBody.getName().equals(existing.getName())) {
