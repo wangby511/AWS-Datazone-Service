@@ -10,6 +10,8 @@ import com.example.dto.SearchResultItem;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
 import com.example.model.Domain;
+import com.example.model.Glossary;
+import com.example.model.GlossaryTerm;
 import com.example.model.StatusEnums.InventorySearchScope;
 import com.example.utils.PaginationUtils;
 import com.example.utils.ResponseUtils;
@@ -33,14 +35,27 @@ public class SearchAssets implements RouteHandler {
 
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<Glossary> glossaryTable;
+    private final DynamoDbTable<GlossaryTerm> glossaryTermTable;
     private final ObjectMapper mapper;
 
     public SearchAssets(
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
+        this(assetTable, domainTable, null, null, mapper);
+    }
+
+    public SearchAssets(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.domainTable = domainTable;
+        this.glossaryTable = glossaryTable;
+        this.glossaryTermTable = glossaryTermTable;
         this.mapper = mapper;
     }
 
@@ -94,12 +109,11 @@ public class SearchAssets implements RouteHandler {
                 return ResponseUtils.notFoundError("Domain not found.", mapper);
             }
 
-            // Non-ASSET scopes return an empty result cleanly until implemented
-            if (scope != InventorySearchScope.ASSET) {
-                return ResponseUtils.json(200, SearchResponse.builder()
-                        .items(Collections.emptyList())
-                        .totalMatchCount(0)
-                        .build(), mapper);
+            if (scope == InventorySearchScope.GLOSSARY) {
+                return searchGlossaries(domainIdentifier, reqBody, maxResults);
+            }
+            if (scope == InventorySearchScope.GLOSSARY_TERM) {
+                return searchGlossaryTerms(domainIdentifier, reqBody, maxResults);
             }
 
             boolean filterByProject = reqBody.getOwningProjectIdentifier() != null
@@ -175,5 +189,118 @@ public class SearchAssets implements RouteHandler {
         } catch (Exception e) {
             return ResponseUtils.internalError("Error searching assets: " + e.getMessage(), mapper);
         }
+    }
+
+    private APIGatewayProxyResponseEvent searchGlossaries(
+            String domainIdentifier, SearchRequest reqBody, int maxResults) {
+        if (glossaryTable == null) {
+            return ResponseUtils.json(200, SearchResponse.builder()
+                    .items(Collections.emptyList()).totalMatchCount(0).build(), mapper);
+        }
+        boolean filterByProject = reqBody.getOwningProjectIdentifier() != null
+                && !reqBody.getOwningProjectIdentifier().isBlank();
+        String indexName = filterByProject ? Constants.GSI_BY_PROJECT : Constants.GSI_BY_DOMAIN;
+        String partitionVal = filterByProject ? reqBody.getOwningProjectIdentifier() : domainIdentifier;
+        String queryLower = (reqBody.getSearchText() != null) ? reqBody.getSearchText().trim().toLowerCase() : null;
+
+        QueryEnhancedRequest queryReq = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(partitionVal).build()))
+                .build();
+
+        List<SearchResultItem> matched = new ArrayList<>();
+        for (var page : glossaryTable.index(indexName).query(queryReq)) {
+            for (Glossary g : page.items()) {
+                if (!domainIdentifier.equals(g.getDomainId())) {
+                    continue;
+                }
+                if (queryLower != null && !queryLower.isEmpty()
+                        && !containsIgnoreCase(g.getName(), queryLower)
+                        && !containsIgnoreCase(g.getDescription(), queryLower)) {
+                    continue;
+                }
+                matched.add(SearchResultItem.builder().glossaryItem(g).build());
+            }
+        }
+        return buildOffsetPagedResponse(matched, reqBody.getNextToken(), maxResults);
+    }
+
+    private APIGatewayProxyResponseEvent searchGlossaryTerms(
+            String domainIdentifier, SearchRequest reqBody, int maxResults) {
+        if (glossaryTermTable == null) {
+            return ResponseUtils.json(200, SearchResponse.builder()
+                    .items(Collections.emptyList()).totalMatchCount(0).build(), mapper);
+        }
+        boolean filterByProject = reqBody.getOwningProjectIdentifier() != null
+                && !reqBody.getOwningProjectIdentifier().isBlank();
+        java.util.Set<String> allowedGlossaryIds = null;
+        if (filterByProject && glossaryTable != null) {
+            allowedGlossaryIds = new java.util.HashSet<>();
+            QueryEnhancedRequest glossReq = QueryEnhancedRequest.builder()
+                    .queryConditional(QueryConditional.keyEqualTo(
+                            Key.builder().partitionValue(reqBody.getOwningProjectIdentifier()).build()))
+                    .build();
+            for (var page : glossaryTable.index(Constants.GSI_BY_PROJECT).query(glossReq)) {
+                for (Glossary g : page.items()) {
+                    if (domainIdentifier.equals(g.getDomainId())) {
+                        allowedGlossaryIds.add(g.getId());
+                    }
+                }
+            }
+            if (allowedGlossaryIds.isEmpty()) {
+                return ResponseUtils.json(200, SearchResponse.builder()
+                        .items(Collections.emptyList()).totalMatchCount(0).build(), mapper);
+            }
+        }
+
+        String queryLower = (reqBody.getSearchText() != null) ? reqBody.getSearchText().trim().toLowerCase() : null;
+        QueryEnhancedRequest queryReq = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(domainIdentifier).build()))
+                .build();
+
+        List<SearchResultItem> matched = new ArrayList<>();
+        for (var page : glossaryTermTable.index(Constants.GSI_BY_DOMAIN).query(queryReq)) {
+            for (GlossaryTerm t : page.items()) {
+                if (allowedGlossaryIds != null && !allowedGlossaryIds.contains(t.getGlossaryId())) {
+                    continue;
+                }
+                if (queryLower != null && !queryLower.isEmpty()
+                        && !containsIgnoreCase(t.getName(), queryLower)
+                        && !containsIgnoreCase(t.getShortDescription(), queryLower)
+                        && !containsIgnoreCase(t.getLongDescription(), queryLower)) {
+                    continue;
+                }
+                matched.add(SearchResultItem.builder().glossaryTermItem(t).build());
+            }
+        }
+        return buildOffsetPagedResponse(matched, reqBody.getNextToken(), maxResults);
+    }
+
+    private APIGatewayProxyResponseEvent buildOffsetPagedResponse(
+            List<SearchResultItem> matched, String nextToken, int maxResults) {
+        int offset = 0;
+        if (nextToken != null && !nextToken.isBlank()) {
+            try {
+                offset = Integer.parseInt(nextToken);
+                if (offset < 0) {
+                    return ResponseUtils.validationError("Invalid nextToken.", mapper);
+                }
+            } catch (NumberFormatException e) {
+                return ResponseUtils.validationError("Invalid nextToken.", mapper);
+            }
+        }
+        int total = matched.size();
+        int fromIdx = Math.min(offset, total);
+        int toIdx = Math.min(fromIdx + maxResults, total);
+        List<SearchResultItem> pageItems = matched.subList(fromIdx, toIdx);
+        String newNextToken = (toIdx < total) ? String.valueOf(toIdx) : null;
+        return ResponseUtils.json(200, SearchResponse.builder()
+                .items(pageItems)
+                .nextToken(newNextToken)
+                .totalMatchCount(total)
+                .build(), mapper);
+    }
+
+    private boolean containsIgnoreCase(String field, String queryLower) {
+        return field != null && field.toLowerCase().contains(queryLower);
     }
 }

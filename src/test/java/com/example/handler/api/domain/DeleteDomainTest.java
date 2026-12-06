@@ -13,6 +13,8 @@ import com.example.model.DomainUnit;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.FormType;
+import com.example.model.Glossary;
+import com.example.model.GlossaryTerm;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -108,6 +110,14 @@ class DeleteDomainTest {
     private DynamoDbTable<AssetType> mockAssetTypeTable;
     @Mock
     private DynamoDbIndex<AssetType> mockAssetTypeIndex;
+    @Mock
+    private DynamoDbTable<Glossary> mockGlossaryTable;
+    @Mock
+    private DynamoDbIndex<Glossary> mockGlossaryIndex;
+    @Mock
+    private DynamoDbTable<GlossaryTerm> mockGlossaryTermTable;
+    @Mock
+    private DynamoDbIndex<GlossaryTerm> mockGlossaryTermIndex;
 
     private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private DeleteDomain handler;
@@ -122,7 +132,7 @@ class DeleteDomainTest {
                 mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
                 mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
                 mockUserProfileTable, mockProjectMembershipTable, mockDomainUnitTable,
-                mockFormTypeTable, mockAssetTypeTable, objectMapper);
+                mockFormTypeTable, mockAssetTypeTable, mockGlossaryTable, mockGlossaryTermTable, objectMapper);
     }
 
     @SuppressWarnings("unchecked")
@@ -143,6 +153,8 @@ class DeleteDomainTest {
         stubIndexQuery(mockSubTargetTable, mockSubTargetIndex, Collections.emptyList());
         stubIndexQuery(mockDataSourceTable, mockDataSourceIndex, Collections.emptyList());
         stubIndexQuery(mockAssetTable, mockAssetIndex, Collections.emptyList());
+        stubIndexQuery(mockGlossaryTermTable, mockGlossaryTermIndex, Collections.emptyList());
+        stubIndexQuery(mockGlossaryTable, mockGlossaryIndex, Collections.emptyList());
         stubIndexQuery(mockAssetTypeTable, mockAssetTypeIndex, Collections.emptyList());
         stubIndexQuery(mockFormTypeTable, mockFormTypeIndex, Collections.emptyList());
         stubIndexQuery(mockEnvironmentTable, mockEnvironmentIndex, Collections.emptyList());
@@ -196,7 +208,7 @@ class DeleteDomainTest {
     }
 
     @Test
-    void testCascadeDeleteRemovesEntire16TableHierarchy() {
+    void testCascadeDeleteRemovesEntire18TableHierarchy() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).rootDomainUnitId(ROOT_UNIT_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
 
@@ -215,6 +227,10 @@ class DeleteDomainTest {
         stubIndexQuery(mockAssetTable, mockAssetIndex, List.of(
                 Asset.builder().id("asset-1").revisionKey("LATEST").domainId(VALID_DOMAIN_ID).build(),
                 Asset.builder().id("asset-1").revisionKey("REV#1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockGlossaryTermTable, mockGlossaryTermIndex,
+                List.of(GlossaryTerm.builder().id("gt-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockGlossaryTable, mockGlossaryIndex,
+                List.of(Glossary.builder().id("gl-1").domainId(VALID_DOMAIN_ID).build()));
         stubIndexQuery(mockAssetTypeTable, mockAssetTypeIndex,
                 List.of(AssetType.builder().typeKey(VALID_DOMAIN_ID + "#CustomAsset").revisionKey("LATEST").domainId(VALID_DOMAIN_ID).build()));
         stubIndexQuery(mockFormTypeTable, mockFormTypeIndex,
@@ -244,6 +260,8 @@ class DeleteDomainTest {
         verify(mockDataSourceRunTable, times(1)).deleteItem(any(Key.class));
         verify(mockDataSourceTable, times(1)).deleteItem(any(Key.class));
         verify(mockAssetTable, times(2)).deleteItem(any(Key.class));
+        verify(mockGlossaryTermTable, times(1)).deleteItem(any(Key.class));
+        verify(mockGlossaryTable, times(1)).deleteItem(any(Key.class));
         verify(mockAssetTypeTable, times(1)).deleteItem(any(Key.class));
         verify(mockFormTypeTable, times(1)).deleteItem(any(Key.class));
         verify(mockEnvironmentTable, times(1)).deleteItem(any(Key.class));

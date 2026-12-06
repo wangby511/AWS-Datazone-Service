@@ -10,6 +10,7 @@ import com.example.model.DataSource;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.FormType;
+import com.example.model.Glossary;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.SubscriptionRequestStatus;
@@ -42,6 +43,7 @@ public class DeleteProject implements RouteHandler {
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final DynamoDbTable<FormType> formTypeTable;
     private final DynamoDbTable<AssetType> assetTypeTable;
+    private final DynamoDbTable<Glossary> glossaryTable;
     private final ObjectMapper mapper;
 
     public DeleteProject(
@@ -55,7 +57,7 @@ public class DeleteProject implements RouteHandler {
             DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
             ObjectMapper mapper) {
         this(projectTable, environmentTable, envProfileTable, assetTable, dataSourceTable,
-                subscriptionTargetTable, subscriptionTable, subscriptionRequestTable, null, null, null, null, mapper);
+                subscriptionTargetTable, subscriptionTable, subscriptionRequestTable, null, null, null, null, null, mapper);
     }
 
     public DeleteProject(
@@ -72,7 +74,7 @@ public class DeleteProject implements RouteHandler {
             ObjectMapper mapper) {
         this(projectTable, environmentTable, envProfileTable, assetTable, dataSourceTable,
                 subscriptionTargetTable, subscriptionTable, subscriptionRequestTable,
-                membershipTable, userProfileTable, null, null, mapper);
+                membershipTable, userProfileTable, null, null, null, mapper);
     }
 
     public DeleteProject(
@@ -88,6 +90,7 @@ public class DeleteProject implements RouteHandler {
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<FormType> formTypeTable,
             DynamoDbTable<AssetType> assetTypeTable,
+            DynamoDbTable<Glossary> glossaryTable,
             ObjectMapper mapper) {
         this.projectTable = projectTable;
         this.environmentTable = environmentTable;
@@ -101,6 +104,7 @@ public class DeleteProject implements RouteHandler {
         this.userProfileTable = userProfileTable;
         this.formTypeTable = formTypeTable;
         this.assetTypeTable = assetTypeTable;
+        this.glossaryTable = glossaryTable;
         this.mapper = mapper;
     }
 
@@ -208,6 +212,15 @@ public class DeleteProject implements RouteHandler {
                     return ResponseUtils.conflictError(
                             "Project cannot be deleted while assets still exist. Delete assets first or pass skipDeletionCheck=true.",
                             mapper);
+                }
+
+                if (glossaryTable != null) {
+                    var glossaryPages = glossaryTable.index(Constants.GSI_BY_PROJECT).query(byProject).iterator();
+                    if (glossaryPages.hasNext() && !glossaryPages.next().items().isEmpty()) {
+                        return ResponseUtils.conflictError(
+                                "Project cannot be deleted while glossaries still exist. Delete glossaries first or pass skipDeletionCheck=true.",
+                                mapper);
+                    }
                 }
                 if (assetTypeTable != null) {
                     var atPages = assetTypeTable.index(Constants.GSI_BY_PROJECT).query(assetsByProject).iterator();

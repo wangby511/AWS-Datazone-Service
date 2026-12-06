@@ -13,6 +13,8 @@ import com.example.model.DomainUnit;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.FormType;
+import com.example.model.Glossary;
+import com.example.model.GlossaryTerm;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -48,6 +50,8 @@ public class DeleteDomain implements RouteHandler {
     private final DynamoDbTable<DomainUnit> domainUnitTable;
     private final DynamoDbTable<FormType> formTypeTable;
     private final DynamoDbTable<AssetType> assetTypeTable;
+    private final DynamoDbTable<Glossary> glossaryTable;
+    private final DynamoDbTable<GlossaryTerm> glossaryTermTable;
     private final ObjectMapper mapper;
 
     public DeleteDomain(
@@ -67,6 +71,8 @@ public class DeleteDomain implements RouteHandler {
             DynamoDbTable<DomainUnit> domainUnitTable,
             DynamoDbTable<FormType> formTypeTable,
             DynamoDbTable<AssetType> assetTypeTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
             ObjectMapper mapper) {
         this.domainTable = domainTable;
         this.projectTable = projectTable;
@@ -84,6 +90,8 @@ public class DeleteDomain implements RouteHandler {
         this.domainUnitTable = domainUnitTable;
         this.formTypeTable = formTypeTable;
         this.assetTypeTable = assetTypeTable;
+        this.glossaryTable = glossaryTable;
+        this.glossaryTermTable = glossaryTermTable;
         this.mapper = mapper;
     }
 
@@ -172,6 +180,16 @@ public class DeleteDomain implements RouteHandler {
                                     .build());
                         }
                     }
+                    for (var page : glossaryTermTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (GlossaryTerm term : page.items()) {
+                            glossaryTermTable.deleteItem(Key.builder().partitionValue(term.getId()).build());
+                        }
+                    }
+                    for (var page : glossaryTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (Glossary glossary : page.items()) {
+                            glossaryTable.deleteItem(Key.builder().partitionValue(glossary.getId()).build());
+                        }
+                    }
                     for (var page : assetTypeTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
                         for (AssetType at : page.items()) {
                             assetTypeTable.deleteItem(Key.builder()
@@ -252,6 +270,12 @@ public class DeleteDomain implements RouteHandler {
                             .build();
                     if (hasAny(assetTable, checkOneAsset)) {
                         return conflict("assets");
+                    }
+                    if (hasAny(glossaryTermTable, checkOne)) {
+                        return conflict("glossary terms");
+                    }
+                    if (hasAny(glossaryTable, checkOne)) {
+                        return conflict("glossaries");
                     }
                     if (hasAny(assetTypeTable, checkOneAsset)) {
                         return conflict("asset types");

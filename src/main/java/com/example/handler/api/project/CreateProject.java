@@ -7,6 +7,8 @@ import com.example.dto.CreateProjectRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
 import com.example.model.DomainUnit;
+import com.example.model.Glossary;
+import com.example.model.GlossaryTerm;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.ProjectMembership.MemberDetails;
@@ -17,6 +19,7 @@ import com.example.model.StatusEnums.UserDesignation;
 import com.example.model.UserProfile;
 import com.example.utils.AuthorizationUtils;
 import com.example.utils.CallerContextUtils;
+import com.example.utils.CatalogGovernanceUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -38,10 +41,12 @@ public class CreateProject implements RouteHandler {
     private final DynamoDbTable<DomainUnit> domainUnitTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
+    private final DynamoDbTable<GlossaryTerm> glossaryTermTable;
+    private final DynamoDbTable<Glossary> glossaryTable;
     private final ObjectMapper mapper;
 
     public CreateProject(DynamoDbTable<Project> projectTable, DynamoDbTable<Domain> domainTable, ObjectMapper mapper) {
-        this(projectTable, domainTable, null, null, null, mapper);
+        this(projectTable, domainTable, null, null, null, null, null, mapper);
     }
 
     public CreateProject(
@@ -51,11 +56,25 @@ public class CreateProject implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
+        this(projectTable, domainTable, domainUnitTable, membershipTable, userProfileTable, null, null, mapper);
+    }
+
+    public CreateProject(
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            ObjectMapper mapper) {
         this.projectTable = projectTable;
         this.domainTable = domainTable;
         this.domainUnitTable = domainUnitTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
+        this.glossaryTermTable = glossaryTermTable;
+        this.glossaryTable = glossaryTable;
         this.mapper = mapper;
     }
 
@@ -112,6 +131,12 @@ public class CreateProject implements RouteHandler {
                 if (unit == null || !domainIdentifier.equals(unit.getDomainId())) {
                     return ResponseUtils.notFoundError("Domain unit not found in this domain.", mapper);
                 }
+            }
+
+            APIGatewayProxyResponseEvent termErr = CatalogGovernanceUtils.validateGlossaryTerms(
+                    domainIdentifier, reqBody.getGlossaryTerms(), glossaryTermTable, glossaryTable, mapper);
+            if (termErr != null) {
+                return termErr;
             }
 
             String caller = CallerContextUtils.resolveCallerId(request);

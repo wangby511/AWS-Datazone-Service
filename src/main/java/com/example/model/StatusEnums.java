@@ -232,6 +232,29 @@ public class StatusEnums {
     }
 
     /**
+     * Glossary 状态（对齐 AWS DataZone GlossaryStatus）。
+     */
+    public static enum GlossaryStatus {
+        ENABLED,
+        DISABLED
+    }
+
+    /**
+     * GlossaryTerm 状态（对齐 AWS DataZone GlossaryTermStatus）。
+     */
+    public static enum GlossaryTermStatus {
+        ENABLED,
+        DISABLED
+    }
+
+    /**
+     * Glossary / GlossaryTerm 使用限制（对齐 AWS DataZone GlossaryUsageRestriction）。
+     */
+    public static enum GlossaryUsageRestriction {
+        ASSET_GOVERNED_TERMS
+    }
+
+    /**
      * SearchTypes 查询范围（对齐 AWS DataZone TypesSearchScope）。
      */
     public static enum TypesSearchScope {

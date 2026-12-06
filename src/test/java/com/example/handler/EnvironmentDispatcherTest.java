@@ -13,6 +13,8 @@ import com.example.model.DomainUnit;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.FormType;
+import com.example.model.Glossary;
+import com.example.model.GlossaryTerm;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -83,6 +85,10 @@ class EnvironmentDispatcherTest {
     private DynamoDbTable<FormType> mockFormTypeTable;
     @Mock
     private DynamoDbTable<AssetType> mockAssetTypeTable;
+    @Mock
+    private DynamoDbTable<Glossary> mockGlossaryTable;
+    @Mock
+    private DynamoDbTable<GlossaryTerm> mockGlossaryTermTable;
 
     private EnvironmentDispatcher createDispatcher() {
         return new EnvironmentDispatcher(
@@ -90,12 +96,12 @@ class EnvironmentDispatcherTest {
                 mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
                 mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
                 mockUserProfileTable, mockProjectMembershipTable, mockDomainUnitTable,
-                mockFormTypeTable, mockAssetTypeTable,
+                mockFormTypeTable, mockAssetTypeTable, mockGlossaryTable, mockGlossaryTermTable,
                 EnvironmentDispatcher.createDefaultObjectMapper());
     }
 
     @Test
-    void testDynamoDbBeanTableSchemasForAll16Tables() {
+    void testDynamoDbBeanTableSchemasForAll18Tables() {
         TableSchema<Domain> domainSchema = TableSchema.fromBean(Domain.class);
         assertEquals("id", domainSchema.tableMetadata().primaryPartitionKey());
 
@@ -177,6 +183,16 @@ class EnvironmentDispatcherTest {
         assertEquals("revisionKey", assetTypeSchema.tableMetadata().primarySortKey().orElse(null));
         assertEquals("domainId", assetTypeSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
         assertEquals("owningProjectId", assetTypeSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PROJECT));
+
+        TableSchema<Glossary> glossarySchema = TableSchema.fromBean(Glossary.class);
+        assertEquals("id", glossarySchema.tableMetadata().primaryPartitionKey());
+        assertEquals("domainId", glossarySchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("owningProjectId", glossarySchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PROJECT));
+
+        TableSchema<GlossaryTerm> termSchema = TableSchema.fromBean(GlossaryTerm.class);
+        assertEquals("id", termSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("domainId", termSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("glossaryId", termSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_GLOSSARY));
     }
 
     @Test
@@ -250,7 +266,7 @@ class EnvironmentDispatcherTest {
     }
 
     @Test
-    void testProxyIntegrationExtractsPathParamsAndMatchesAll78Routes() {
+    void testProxyIntegrationExtractsPathParamsAndMatchesAll86Routes() {
         String domainId = "dzd-123456789012345678901234567890123456";
         String projId = "proj-123";
         String profId = "prof-123";
@@ -267,13 +283,15 @@ class EnvironmentDispatcherTest {
         String unitId = "du-123";
         String formTypeId = "CustomFormType";
         String assetTypeId = "CustomAssetType";
+        String glossaryId = "gl-123";
+        String termId = "gt-123";
 
         EnvironmentDispatcher dispatcher = createDispatcher();
 
         RouteRouter router = dispatcher.getRouter();
-        assertEquals(78, router.getRegisteredRouteCount());
+        assertEquals(86, router.getRegisteredRouteCount());
 
-        // Verify every single one of the 78 routes resolves dynamically with exact HTTP method & path params
+        // Verify every single one of the 86 routes resolves dynamically with exact HTTP method & path params
         record Case(String method, String path, Map<String, String> expectedParams) {}
         List<Case> allCases = List.of(
                 // Domain (5)
@@ -371,9 +389,18 @@ class EnvironmentDispatcherTest {
                 new Case("POST", "/v2/domains/" + domainId + "/asset-types", Map.of("domainIdentifier", domainId)),
                 new Case("GET", "/v2/domains/" + domainId + "/asset-types/" + assetTypeId, Map.of("domainIdentifier", domainId, "identifier", assetTypeId)),
                 new Case("DELETE", "/v2/domains/" + domainId + "/asset-types/" + assetTypeId, Map.of("domainIdentifier", domainId, "identifier", assetTypeId)),
-                new Case("POST", "/v2/domains/" + domainId + "/types-search", Map.of("domainIdentifier", domainId))
+                new Case("POST", "/v2/domains/" + domainId + "/types-search", Map.of("domainIdentifier", domainId)),
+                // Glossary & GlossaryTerm (8)
+                new Case("POST", "/v2/domains/" + domainId + "/glossaries", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/glossaries/" + glossaryId, Map.of("domainIdentifier", domainId, "identifier", glossaryId)),
+                new Case("PATCH", "/v2/domains/" + domainId + "/glossaries/" + glossaryId, Map.of("domainIdentifier", domainId, "identifier", glossaryId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/glossaries/" + glossaryId, Map.of("domainIdentifier", domainId, "identifier", glossaryId)),
+                new Case("POST", "/v2/domains/" + domainId + "/glossary-terms", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/glossary-terms/" + termId, Map.of("domainIdentifier", domainId, "identifier", termId)),
+                new Case("PATCH", "/v2/domains/" + domainId + "/glossary-terms/" + termId, Map.of("domainIdentifier", domainId, "identifier", termId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/glossary-terms/" + termId, Map.of("domainIdentifier", domainId, "identifier", termId))
         );
-        assertEquals(78, allCases.size());
+        assertEquals(86, allCases.size());
 
         for (Case c : allCases) {
             RouteRouter.RouteMatch match = router.matchPath(c.path());

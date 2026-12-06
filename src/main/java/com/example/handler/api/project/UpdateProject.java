@@ -6,6 +6,8 @@ import com.example.constant.Constants;
 import com.example.dto.UpdateProjectRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
+import com.example.model.Glossary;
+import com.example.model.GlossaryTerm;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -13,6 +15,7 @@ import com.example.model.StatusEnums.ProjectStatus;
 import com.example.model.UserProfile;
 import com.example.utils.AuthorizationUtils;
 import com.example.utils.CallerContextUtils;
+import com.example.utils.CatalogGovernanceUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,10 +35,12 @@ public class UpdateProject implements RouteHandler {
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
+    private final DynamoDbTable<GlossaryTerm> glossaryTermTable;
+    private final DynamoDbTable<Glossary> glossaryTable;
     private final ObjectMapper mapper;
 
     public UpdateProject(DynamoDbTable<Project> projectTable, DynamoDbTable<Domain> domainTable, ObjectMapper mapper) {
-        this(projectTable, domainTable, null, null, mapper);
+        this(projectTable, domainTable, null, null, null, null, mapper);
     }
 
     public UpdateProject(
@@ -44,10 +49,23 @@ public class UpdateProject implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
+        this(projectTable, domainTable, membershipTable, userProfileTable, null, null, mapper);
+    }
+
+    public UpdateProject(
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            ObjectMapper mapper) {
         this.projectTable = projectTable;
         this.domainTable = domainTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
+        this.glossaryTermTable = glossaryTermTable;
+        this.glossaryTable = glossaryTable;
         this.mapper = mapper;
     }
 
@@ -118,6 +136,11 @@ public class UpdateProject implements RouteHandler {
                 existing.setDescription(reqBody.getDescription());
             }
             if (reqBody.getGlossaryTerms() != null) {
+                APIGatewayProxyResponseEvent termErr = CatalogGovernanceUtils.validateGlossaryTerms(
+                        domainIdentifier, reqBody.getGlossaryTerms(), glossaryTermTable, glossaryTable, mapper);
+                if (termErr != null) {
+                    return termErr;
+                }
                 existing.setGlossaryTerms(reqBody.getGlossaryTerms());
             }
             existing.setLastUpdatedAt(Instant.now().toString());

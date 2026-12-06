@@ -68,6 +68,14 @@ public class IdUtils {
         return generateRandomId(Constants.USER_PROFILE_ID_LENGTH);
     }
 
+    public static String generateGlossaryId() {
+        return generateRandomId(Constants.GLOSSARY_ID_LENGTH);
+    }
+
+    public static String generateGlossaryTermId() {
+        return generateRandomId(Constants.GLOSSARY_TERM_ID_LENGTH);
+    }
+
     public static String buildTypeKey(String domainId, String typeName) {
         if (typeName == null || typeName.isBlank()) {
             return null;

@@ -11,6 +11,8 @@ import com.example.model.AssetType;
 import com.example.model.Domain;
 import com.example.model.FormOutput;
 import com.example.model.FormType;
+import com.example.model.Glossary;
+import com.example.model.GlossaryTerm;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -40,6 +42,8 @@ public class CreateAssetRevision implements RouteHandler {
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final DynamoDbTable<AssetType> assetTypeTable;
     private final DynamoDbTable<FormType> formTypeTable;
+    private final DynamoDbTable<GlossaryTerm> glossaryTermTable;
+    private final DynamoDbTable<Glossary> glossaryTable;
     private final ObjectMapper mapper;
 
     public CreateAssetRevision(
@@ -47,7 +51,7 @@ public class CreateAssetRevision implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
-        this(assetTable, domainTable, projectTable, null, null, null, null, mapper);
+        this(assetTable, domainTable, projectTable, null, null, null, null, null, null, mapper);
     }
 
     public CreateAssetRevision(
@@ -57,7 +61,7 @@ public class CreateAssetRevision implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
-        this(assetTable, domainTable, projectTable, membershipTable, userProfileTable, null, null, mapper);
+        this(assetTable, domainTable, projectTable, membershipTable, userProfileTable, null, null, null, null, mapper);
     }
 
     public CreateAssetRevision(
@@ -68,6 +72,22 @@ public class CreateAssetRevision implements RouteHandler {
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<AssetType> assetTypeTable,
             DynamoDbTable<FormType> formTypeTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            ObjectMapper mapper) {
+        this(assetTable, domainTable, projectTable, membershipTable, userProfileTable,
+                assetTypeTable, formTypeTable, glossaryTermTable, null, mapper);
+    }
+
+    public CreateAssetRevision(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<AssetType> assetTypeTable,
+            DynamoDbTable<FormType> formTypeTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            DynamoDbTable<Glossary> glossaryTable,
             ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.domainTable = domainTable;
@@ -76,6 +96,8 @@ public class CreateAssetRevision implements RouteHandler {
         this.userProfileTable = userProfileTable;
         this.assetTypeTable = assetTypeTable;
         this.formTypeTable = formTypeTable;
+        this.glossaryTermTable = glossaryTermTable;
+        this.glossaryTable = glossaryTable;
         this.mapper = mapper;
     }
 
@@ -195,6 +217,13 @@ public class CreateAssetRevision implements RouteHandler {
                             fo.setTypeRevision(resolvedRev);
                         }
                     }
+                }
+            }
+            if (reqBody.getGlossaryTerms() != null) {
+                APIGatewayProxyResponseEvent termErr = CatalogGovernanceUtils.validateGlossaryTerms(
+                        domainIdentifier, reqBody.getGlossaryTerms(), glossaryTermTable, glossaryTable, mapper);
+                if (termErr != null) {
+                    return termErr;
                 }
             }
 

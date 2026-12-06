@@ -139,6 +139,16 @@ service DataZoneService {
         GetAssetType
         DeleteAssetType
         SearchTypes
+
+        // Glossary & GlossaryTerm (8)
+        CreateGlossary
+        GetGlossary
+        UpdateGlossary
+        DeleteGlossary
+        CreateGlossaryTerm
+        GetGlossaryTerm
+        UpdateGlossaryTerm
+        DeleteGlossaryTerm
     ]
     errors: [
         ValidationException
