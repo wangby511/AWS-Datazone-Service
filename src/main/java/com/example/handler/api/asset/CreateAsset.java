@@ -7,8 +7,10 @@ import com.example.dto.CreateAssetRequest;
 import com.example.dto.FormInput;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.AssetType;
 import com.example.model.Domain;
 import com.example.model.FormOutput;
+import com.example.model.FormType;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -16,6 +18,7 @@ import com.example.model.StatusEnums.ProjectStatus;
 import com.example.model.UserProfile;
 import com.example.utils.AuthorizationUtils;
 import com.example.utils.CallerContextUtils;
+import com.example.utils.CatalogGovernanceUtils;
 import com.example.utils.IdUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -37,6 +40,8 @@ public class CreateAsset implements RouteHandler {
     private final DynamoDbTable<Project> projectTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
+    private final DynamoDbTable<AssetType> assetTypeTable;
+    private final DynamoDbTable<FormType> formTypeTable;
     private final ObjectMapper mapper;
 
     public CreateAsset(
@@ -44,7 +49,7 @@ public class CreateAsset implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
-        this(assetTable, domainTable, projectTable, null, null, mapper);
+        this(assetTable, domainTable, projectTable, null, null, null, null, mapper);
     }
 
     public CreateAsset(
@@ -54,11 +59,25 @@ public class CreateAsset implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
+        this(assetTable, domainTable, projectTable, membershipTable, userProfileTable, null, null, mapper);
+    }
+
+    public CreateAsset(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<AssetType> assetTypeTable,
+            DynamoDbTable<FormType> formTypeTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.domainTable = domainTable;
         this.projectTable = projectTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
+        this.assetTypeTable = assetTypeTable;
+        this.formTypeTable = formTypeTable;
         this.mapper = mapper;
     }
 
@@ -145,6 +164,22 @@ public class CreateAsset implements RouteHandler {
                 return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
+            // Cross-resource check 2b: AssetType & FormType Smithy schema validation
+            CatalogGovernanceUtils.AssetValidationResult validation = CatalogGovernanceUtils.validateAssetTypeAndForms(
+                    domainIdentifier, reqBody.getTypeIdentifier(), reqBody.getTypeRevision(),
+                    reqBody.getFormsInput(), assetTypeTable, formTypeTable, mapper);
+            if (validation.error() != null) {
+                return validation.error();
+            }
+            if (formsOutput != null && !validation.resolvedFormRevisions().isEmpty()) {
+                for (FormOutput fo : formsOutput) {
+                    String resolvedRev = validation.resolvedFormRevisions().get(fo.getFormName());
+                    if (resolvedRev != null) {
+                        fo.setTypeRevision(resolvedRev);
+                    }
+                }
+            }
+
             // Cross-resource check 3: externalIdentifier uniqueness within Domain (if provided)
             String externalIdKey = IdUtils.buildExternalIdKey(domainIdentifier, reqBody.getExternalIdentifier());
             if (externalIdKey != null && externalIdentifierExists(externalIdKey)) {
@@ -156,9 +191,7 @@ public class CreateAsset implements RouteHandler {
             String assetId = IdUtils.generateAssetId();
             String now = Instant.now().toString();
             String initialRevision = "1";
-            String typeRevision = (reqBody.getTypeRevision() != null && !reqBody.getTypeRevision().isBlank())
-                    ? reqBody.getTypeRevision()
-                    : Constants.DEFAULT_TYPE_REVISION;
+            String typeRevision = validation.resolvedTypeRevision();
 
             String caller = CallerContextUtils.resolveCallerId(request);
             Asset baseAsset = Asset.builder()

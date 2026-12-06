@@ -222,4 +222,21 @@ public class StatusEnums {
     public static enum DataZoneEntityType {
         DOMAIN_UNIT
     }
+
+    /**
+     * FormType 状态（对齐 AWS DataZone FormTypeStatus）。
+     */
+    public static enum FormTypeStatus {
+        ENABLED,
+        DISABLED
+    }
+
+    /**
+     * SearchTypes 查询范围（对齐 AWS DataZone TypesSearchScope）。
+     */
+    public static enum TypesSearchScope {
+        ASSET_TYPE,
+        FORM_TYPE,
+        LINEAGE_NODE_TYPE
+    }
 }

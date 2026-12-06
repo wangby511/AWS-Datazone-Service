@@ -5,12 +5,14 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent.
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.model.Asset;
+import com.example.model.AssetType;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
 import com.example.model.Domain;
 import com.example.model.DomainUnit;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
+import com.example.model.FormType;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -77,6 +79,10 @@ class EnvironmentDispatcherTest {
     private DynamoDbTable<ProjectMembership> mockProjectMembershipTable;
     @Mock
     private DynamoDbTable<DomainUnit> mockDomainUnitTable;
+    @Mock
+    private DynamoDbTable<FormType> mockFormTypeTable;
+    @Mock
+    private DynamoDbTable<AssetType> mockAssetTypeTable;
 
     private EnvironmentDispatcher createDispatcher() {
         return new EnvironmentDispatcher(
@@ -84,11 +90,12 @@ class EnvironmentDispatcherTest {
                 mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
                 mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
                 mockUserProfileTable, mockProjectMembershipTable, mockDomainUnitTable,
+                mockFormTypeTable, mockAssetTypeTable,
                 EnvironmentDispatcher.createDefaultObjectMapper());
     }
 
     @Test
-    void testDynamoDbBeanTableSchemasForAll14Tables() {
+    void testDynamoDbBeanTableSchemasForAll16Tables() {
         TableSchema<Domain> domainSchema = TableSchema.fromBean(Domain.class);
         assertEquals("id", domainSchema.tableMetadata().primaryPartitionKey());
 
@@ -158,6 +165,18 @@ class EnvironmentDispatcherTest {
         assertEquals("id", unitSchema.tableMetadata().primaryPartitionKey());
         assertEquals("domainId", unitSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
         assertEquals("parentDomainUnitId", unitSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PARENT));
+
+        TableSchema<FormType> formTypeSchema = TableSchema.fromBean(FormType.class);
+        assertEquals("typeKey", formTypeSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("revisionKey", formTypeSchema.tableMetadata().primarySortKey().orElse(null));
+        assertEquals("domainId", formTypeSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("owningProjectId", formTypeSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PROJECT));
+
+        TableSchema<AssetType> assetTypeSchema = TableSchema.fromBean(AssetType.class);
+        assertEquals("typeKey", assetTypeSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("revisionKey", assetTypeSchema.tableMetadata().primarySortKey().orElse(null));
+        assertEquals("domainId", assetTypeSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("owningProjectId", assetTypeSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PROJECT));
     }
 
     @Test
@@ -231,7 +250,7 @@ class EnvironmentDispatcherTest {
     }
 
     @Test
-    void testProxyIntegrationExtractsPathParamsAndMatchesAll71Routes() {
+    void testProxyIntegrationExtractsPathParamsAndMatchesAll78Routes() {
         String domainId = "dzd-123456789012345678901234567890123456";
         String projId = "proj-123";
         String profId = "prof-123";
@@ -246,13 +265,15 @@ class EnvironmentDispatcherTest {
         String grantId = "sg-123";
         String userId = "user-123";
         String unitId = "du-123";
+        String formTypeId = "CustomFormType";
+        String assetTypeId = "CustomAssetType";
 
         EnvironmentDispatcher dispatcher = createDispatcher();
 
         RouteRouter router = dispatcher.getRouter();
-        assertEquals(71, router.getRegisteredRouteCount());
+        assertEquals(78, router.getRegisteredRouteCount());
 
-        // Verify every single one of the 71 routes resolves dynamically with exact HTTP method & path params
+        // Verify every single one of the 78 routes resolves dynamically with exact HTTP method & path params
         record Case(String method, String path, Map<String, String> expectedParams) {}
         List<Case> allCases = List.of(
                 // Domain (5)
@@ -342,9 +363,17 @@ class EnvironmentDispatcherTest {
                 new Case("GET", "/v2/domains/" + domainId + "/subscription-grants/" + grantId, Map.of("domainIdentifier", domainId, "identifier", grantId)),
                 new Case("DELETE", "/v2/domains/" + domainId + "/subscription-grants/" + grantId, Map.of("domainIdentifier", domainId, "identifier", grantId)),
                 new Case("PATCH", "/v2/domains/" + domainId + "/subscription-grants/" + grantId + "/status/" + assetId,
-                        Map.of("domainIdentifier", domainId, "identifier", grantId, "assetIdentifier", assetId))
+                        Map.of("domainIdentifier", domainId, "identifier", grantId, "assetIdentifier", assetId)),
+                // FormType, AssetType & SearchTypes (7)
+                new Case("POST", "/v2/domains/" + domainId + "/form-types", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/form-types/" + formTypeId, Map.of("domainIdentifier", domainId, "formTypeIdentifier", formTypeId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/form-types/" + formTypeId, Map.of("domainIdentifier", domainId, "formTypeIdentifier", formTypeId)),
+                new Case("POST", "/v2/domains/" + domainId + "/asset-types", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/asset-types/" + assetTypeId, Map.of("domainIdentifier", domainId, "identifier", assetTypeId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/asset-types/" + assetTypeId, Map.of("domainIdentifier", domainId, "identifier", assetTypeId)),
+                new Case("POST", "/v2/domains/" + domainId + "/types-search", Map.of("domainIdentifier", domainId))
         );
-        assertEquals(71, allCases.size());
+        assertEquals(78, allCases.size());
 
         for (Case c : allCases) {
             RouteRouter.RouteMatch match = router.matchPath(c.path());

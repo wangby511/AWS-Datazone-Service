@@ -130,6 +130,15 @@ service DataZoneService {
         AddEntityOwner
         RemoveEntityOwner
         ListEntityOwners
+
+        // FormType, AssetType & SearchTypes (7)
+        CreateFormType
+        GetFormType
+        DeleteFormType
+        CreateAssetType
+        GetAssetType
+        DeleteAssetType
+        SearchTypes
     ]
     errors: [
         ValidationException

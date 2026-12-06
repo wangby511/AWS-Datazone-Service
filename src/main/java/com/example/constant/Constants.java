@@ -22,6 +22,7 @@ public class Constants {
     public static final String CALLER_USER_HEADER = "x-datazone-user-id";
     public static final String DEFAULT_SYSTEM_CALLER = "SYSTEM";
     public static final int MAX_DOMAIN_UNIT_DEPTH = 5;
+    public static final String MANAGED_TYPE_PREFIX = "amazon.datazone.";
 
     public static final String IAM_ROLE_ARN_REGEX = "^arn:aws[^:]*:iam::\\d{12}:(role|role/service-role)/[\\w+=,.@-]*$";
     public static final String AWS_ACCOUNT_ID_REGEX = "^\\d{12}$";
@@ -58,6 +59,7 @@ public class Constants {
     public static final String USER_PROFILE_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int USER_PROFILE_ID_LENGTH = 36;
     public static final String DOMAIN_UNIT_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final String TYPE_NAME_REGEX = "^[a-zA-Z][a-zA-Z0-9._-]{0,127}$";
     public static final String POSITIVE_INTEGER_REGEX = "^[1-9]\\d*$";
 
     public static final String ASSET_REVISION_LATEST = "LATEST";

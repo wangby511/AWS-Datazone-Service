@@ -68,6 +68,13 @@ public class IdUtils {
         return generateRandomId(Constants.USER_PROFILE_ID_LENGTH);
     }
 
+    public static String buildTypeKey(String domainId, String typeName) {
+        if (typeName == null || typeName.isBlank()) {
+            return null;
+        }
+        return domainId + "#" + typeName.trim();
+    }
+
     public static String buildUserKey(String domainId, String userIdentifier) {
         if (userIdentifier == null || userIdentifier.isBlank()) {
             return null;

@@ -5,12 +5,14 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.AssetType;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
 import com.example.model.Domain;
 import com.example.model.DomainUnit;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
+import com.example.model.FormType;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -44,6 +46,8 @@ public class DeleteDomain implements RouteHandler {
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final DynamoDbTable<ProjectMembership> projectMembershipTable;
     private final DynamoDbTable<DomainUnit> domainUnitTable;
+    private final DynamoDbTable<FormType> formTypeTable;
+    private final DynamoDbTable<AssetType> assetTypeTable;
     private final ObjectMapper mapper;
 
     public DeleteDomain(
@@ -61,6 +65,8 @@ public class DeleteDomain implements RouteHandler {
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<ProjectMembership> projectMembershipTable,
             DynamoDbTable<DomainUnit> domainUnitTable,
+            DynamoDbTable<FormType> formTypeTable,
+            DynamoDbTable<AssetType> assetTypeTable,
             ObjectMapper mapper) {
         this.domainTable = domainTable;
         this.projectTable = projectTable;
@@ -76,6 +82,8 @@ public class DeleteDomain implements RouteHandler {
         this.userProfileTable = userProfileTable;
         this.projectMembershipTable = projectMembershipTable;
         this.domainUnitTable = domainUnitTable;
+        this.formTypeTable = formTypeTable;
+        this.assetTypeTable = assetTypeTable;
         this.mapper = mapper;
     }
 
@@ -164,6 +172,22 @@ public class DeleteDomain implements RouteHandler {
                                     .build());
                         }
                     }
+                    for (var page : assetTypeTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (AssetType at : page.items()) {
+                            assetTypeTable.deleteItem(Key.builder()
+                                    .partitionValue(at.getTypeKey())
+                                    .sortValue(at.getRevisionKey())
+                                    .build());
+                        }
+                    }
+                    for (var page : formTypeTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (FormType ft : page.items()) {
+                            formTypeTable.deleteItem(Key.builder()
+                                    .partitionValue(ft.getTypeKey())
+                                    .sortValue(ft.getRevisionKey())
+                                    .build());
+                        }
+                    }
                     for (var page : environmentTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
                         for (Environment env : page.items()) {
                             environmentTable.deleteItem(Key.builder().partitionValue(env.getId()).build());
@@ -228,6 +252,12 @@ public class DeleteDomain implements RouteHandler {
                             .build();
                     if (hasAny(assetTable, checkOneAsset)) {
                         return conflict("assets");
+                    }
+                    if (hasAny(assetTypeTable, checkOneAsset)) {
+                        return conflict("asset types");
+                    }
+                    if (hasAny(formTypeTable, checkOneAsset)) {
+                        return conflict("form types");
                     }
                     if (hasAny(environmentTable, checkOne)) {
                         return conflict("environments");
