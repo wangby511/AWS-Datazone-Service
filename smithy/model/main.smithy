@@ -156,6 +156,13 @@ service DataZoneService {
         CreateDataProductRevision
         ListDataProductRevisions
         DeleteDataProduct
+
+        // AssetFilter (5)
+        CreateAssetFilter
+        ListAssetFilters
+        GetAssetFilter
+        UpdateAssetFilter
+        DeleteAssetFilter
     ]
     errors: [
         ValidationException

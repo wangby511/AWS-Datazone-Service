@@ -6,6 +6,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.handler.api.RouteHandler;
 import com.example.handler.api.asset.*;
+import com.example.handler.api.assetfilter.*;
 import com.example.handler.api.assettype.*;
 import com.example.handler.api.dataproduct.*;
 import com.example.handler.api.datasource.*;
@@ -20,6 +21,7 @@ import com.example.handler.api.project.*;
 import com.example.handler.api.subscription.*;
 import com.example.handler.api.userprofile.*;
 import com.example.model.Asset;
+import com.example.model.AssetFilter;
 import com.example.model.AssetType;
 import com.example.model.DataProduct;
 import com.example.model.DataSource;
@@ -98,12 +100,14 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 System.getenv("GLOSSARY_TERM_TABLE_NAME"), TableSchema.fromBean(GlossaryTerm.class));
         DynamoDbTable<DataProduct> dataProductTable = enhancedClient.table(
                 System.getenv("DATA_PRODUCT_TABLE_NAME"), TableSchema.fromBean(DataProduct.class));
+        DynamoDbTable<AssetFilter> assetFilterTable = enhancedClient.table(
+                System.getenv("ASSET_FILTER_TABLE_NAME"), TableSchema.fromBean(AssetFilter.class));
 
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
                 subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
                 domainUnitTable, formTypeTable, assetTypeTable, glossaryTable, glossaryTermTable,
-                dataProductTable, objectMapper);
+                dataProductTable, assetFilterTable, objectMapper);
     }
 
     public EnvironmentDispatcher(
@@ -126,13 +130,14 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<Glossary> glossaryTable,
             DynamoDbTable<GlossaryTerm> glossaryTermTable,
             DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<AssetFilter> assetFilterTable,
             ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
                 subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
                 domainUnitTable, formTypeTable, assetTypeTable, glossaryTable, glossaryTermTable,
-                dataProductTable, objectMapper);
+                dataProductTable, assetFilterTable, objectMapper);
     }
 
     public static ObjectMapper createDefaultObjectMapper() {
@@ -170,6 +175,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<Glossary> glossaryTable,
             DynamoDbTable<GlossaryTerm> glossaryTermTable,
             DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<AssetFilter> assetFilterTable,
             ObjectMapper mapper) {
 
         // Domain API (/v2/domains)
@@ -182,7 +188,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                         dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
                         subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
                         domainUnitTable, formTypeTable, assetTypeTable, glossaryTable, glossaryTermTable,
-                        dataProductTable, mapper));
+                        dataProductTable, assetFilterTable, mapper));
 
         // Project & ProjectMembership API
         register("/v2/domains/{domainIdentifier}/projects", "POST",
@@ -281,10 +287,10 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 new GetAsset(assetTable, mapper));
         register("/v2/domains/{domainIdentifier}/assets/{identifier}", "DELETE",
                 new DeleteAsset(assetTable, subscriptionTable, projectMembershipTable, userProfileTable,
-                        dataProductTable, mapper));
+                        dataProductTable, assetFilterTable, subscriptionGrantTable, mapper));
         register("/v2/domains/{domainIdentifier}/assets/{identifier}/revisions", "POST",
                 new CreateAssetRevision(assetTable, domainTable, projTable, projectMembershipTable, userProfileTable,
-                        assetTypeTable, formTypeTable, glossaryTermTable, glossaryTable, mapper));
+                        assetTypeTable, formTypeTable, glossaryTermTable, glossaryTable, assetFilterTable, mapper));
         register("/v2/domains/{domainIdentifier}/listings/change-set", "POST",
                 new CreateListingChangeSet(assetTable, domainTable, projectMembershipTable, userProfileTable,
                         dataProductTable, mapper));
@@ -308,6 +314,21 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 new ListDataProductRevisions(dataProductTable, mapper));
         register("/v2/domains/{domainIdentifier}/data-products/{identifier}", "DELETE",
                 new DeleteDataProduct(dataProductTable, subscriptionTable, projectMembershipTable, userProfileTable, mapper));
+
+        // AssetFilter API (/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters)
+        register("/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters", "POST",
+                new CreateAssetFilter(assetFilterTable, assetTable, domainTable, projTable,
+                        projectMembershipTable, userProfileTable, mapper));
+        register("/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters", "GET",
+                new ListAssetFilters(assetFilterTable, assetTable, mapper));
+        register("/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters/{identifier}", "GET",
+                new GetAssetFilter(assetFilterTable, mapper));
+        register("/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters/{identifier}", "PATCH",
+                new UpdateAssetFilter(assetFilterTable, assetTable, domainTable, projTable,
+                        projectMembershipTable, userProfileTable, mapper));
+        register("/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters/{identifier}", "DELETE",
+                new DeleteAssetFilter(assetFilterTable, assetTable, subscriptionGrantTable,
+                        projectMembershipTable, userProfileTable, mapper));
 
         // FormType, AssetType & SearchTypes API
         register("/v2/domains/{domainIdentifier}/form-types", "POST",
@@ -383,7 +404,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}/accept", "PUT",
                 new AcceptSubscriptionRequest(subscriptionRequestTable, subscriptionTable, subscriptionTargetTable,
                         subscriptionGrantTable, assetTable, domainTable, projTable, projectMembershipTable,
-                        userProfileTable, dataProductTable, mapper));
+                        userProfileTable, dataProductTable, assetFilterTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}/reject", "PUT",
                 new RejectSubscriptionRequest(subscriptionRequestTable, projectMembershipTable, userProfileTable, mapper));
 

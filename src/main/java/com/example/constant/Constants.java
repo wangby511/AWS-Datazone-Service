@@ -19,6 +19,7 @@ public class Constants {
     public static final String GSI_BY_MEMBER = "by-member";
     public static final String GSI_BY_PARENT = "by-parent";
     public static final String GSI_BY_GLOSSARY = "by-glossary";
+    public static final String GSI_BY_ASSET = "by-asset";
 
     public static final String CALLER_USER_HEADER = "x-datazone-user-id";
     public static final String DEFAULT_SYSTEM_CALLER = "SYSTEM";
@@ -66,6 +67,8 @@ public class Constants {
     public static final int GLOSSARY_TERM_ID_LENGTH = 36;
     public static final String DATA_PRODUCT_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int DATA_PRODUCT_ID_LENGTH = 36;
+    public static final String ASSET_FILTER_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final int ASSET_FILTER_ID_LENGTH = 36;
     public static final String TYPE_NAME_REGEX = "^[a-zA-Z][a-zA-Z0-9._-]{0,127}$";
     public static final String POSITIVE_INTEGER_REGEX = "^[1-9]\\d*$";
 

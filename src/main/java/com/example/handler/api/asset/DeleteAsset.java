@@ -5,12 +5,16 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.AssetFilter;
 import com.example.model.DataProduct;
 import com.example.model.DataProduct.DataProductItem;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.ListingStatus;
+import com.example.model.StatusEnums.SubscriptionGrantStatus;
 import com.example.model.StatusEnums.SubscriptionStatus;
 import com.example.model.Subscription;
+import com.example.model.SubscriptionGrant;
+import com.example.model.SubscriptionGrant.SubscribedAsset;
 import com.example.model.UserProfile;
 import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
@@ -29,13 +33,15 @@ public class DeleteAsset implements RouteHandler {
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final DynamoDbTable<DataProduct> dataProductTable;
+    private final DynamoDbTable<AssetFilter> assetFilterTable;
+    private final DynamoDbTable<SubscriptionGrant> grantTable;
     private final ObjectMapper mapper;
 
     public DeleteAsset(
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<Subscription> subscriptionTable,
             ObjectMapper mapper) {
-        this(assetTable, subscriptionTable, null, null, null, mapper);
+        this(assetTable, subscriptionTable, null, null, null, null, null, mapper);
     }
 
     public DeleteAsset(
@@ -44,7 +50,7 @@ public class DeleteAsset implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
-        this(assetTable, subscriptionTable, membershipTable, userProfileTable, null, mapper);
+        this(assetTable, subscriptionTable, membershipTable, userProfileTable, null, null, null, mapper);
     }
 
     public DeleteAsset(
@@ -53,12 +59,28 @@ public class DeleteAsset implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<AssetFilter> assetFilterTable,
+            ObjectMapper mapper) {
+        this(assetTable, subscriptionTable, membershipTable, userProfileTable,
+                dataProductTable, assetFilterTable, null, mapper);
+    }
+
+    public DeleteAsset(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<AssetFilter> assetFilterTable,
+            DynamoDbTable<SubscriptionGrant> grantTable,
             ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.subscriptionTable = subscriptionTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
         this.dataProductTable = dataProductTable;
+        this.assetFilterTable = assetFilterTable;
+        this.grantTable = grantTable;
         this.mapper = mapper;
     }
 
@@ -121,6 +143,41 @@ public class DeleteAsset implements RouteHandler {
                         mapper);
             }
 
+            // Collect attached AssetFilters and block deletion if any filter is still bound to an active SubscriptionGrant
+            java.util.List<AssetFilter> attachedFilters = new java.util.ArrayList<>();
+            if (assetFilterTable != null) {
+                QueryEnhancedRequest byAsset = QueryEnhancedRequest.builder()
+                        .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(identifier).build()))
+                        .build();
+                var idx = assetFilterTable.index(Constants.GSI_BY_ASSET);
+                if (idx != null) {
+                    var pages = idx.query(byAsset);
+                    if (pages != null) {
+                        for (var page : pages) {
+                            for (AssetFilter filter : page.items()) {
+                                if (domainIdentifier.equals(filter.getDomainId())) {
+                                    attachedFilters.add(filter);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (grantTable != null && !attachedFilters.isEmpty()) {
+                java.util.Set<String> filterIds = new java.util.HashSet<>();
+                for (AssetFilter f : attachedFilters) {
+                    filterIds.add(f.getId());
+                }
+                if (hasActiveGrantReferencingFilters(domainIdentifier, filterIds)) {
+                    return ResponseUtils.conflictError(
+                            "Asset cannot be deleted while its AssetFilters are still referenced by an active SubscriptionGrant.",
+                            mapper);
+                }
+            }
+            for (AssetFilter filter : attachedFilters) {
+                assetFilterTable.deleteItem(Key.builder().partitionValue(filter.getId()).build());
+            }
+
             // Delete LATEST and all immutable REV#* records for this asset ID
             QueryEnhancedRequest allRevisions = QueryEnhancedRequest.builder()
                     .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(identifier).build()))
@@ -176,6 +233,40 @@ public class DeleteAsset implements RouteHandler {
                     for (DataProductItem item : dp.getItems()) {
                         if (assetId.equals(item.getIdentifier())) {
                             return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean hasActiveGrantReferencingFilters(String domainId, java.util.Set<String> filterIds) {
+        var idx = grantTable.index(Constants.GSI_BY_DOMAIN);
+        if (idx == null) {
+            return false;
+        }
+        QueryEnhancedRequest req = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(domainId).build()))
+                .build();
+        var pages = idx.query(req);
+        if (pages == null) {
+            return false;
+        }
+        for (var page : pages) {
+            for (SubscriptionGrant grant : page.items()) {
+                if (grant.getAssets() == null) {
+                    continue;
+                }
+                for (SubscribedAsset sa : grant.getAssets()) {
+                    if (sa.getStatus() == SubscriptionGrantStatus.REVOKED) {
+                        continue;
+                    }
+                    if (sa.getAssetScope() != null && sa.getAssetScope().getFilterIds() != null) {
+                        for (String fid : sa.getAssetScope().getFilterIds()) {
+                            if (filterIds.contains(fid)) {
+                                return true;
+                            }
                         }
                     }
                 }

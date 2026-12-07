@@ -19,6 +19,7 @@ import com.example.model.StatusEnums.SubscriptionGrantStatus;
 import com.example.model.StatusEnums.SubscriptionStatus;
 import com.example.model.Subscription;
 import com.example.model.SubscriptionGrant;
+import com.example.model.SubscriptionGrant.AssetScope;
 import com.example.model.SubscriptionGrant.GrantedEntity;
 import com.example.model.SubscriptionGrant.ListingRevision;
 import com.example.model.SubscriptionGrant.SubscribedAsset;
@@ -257,6 +258,15 @@ public class CreateSubscriptionGrant implements RouteHandler {
                     ? SubscriptionGrantOverallStatus.PENDING
                     : SubscriptionGrantOverallStatus.COMPLETED;
 
+            Map<String, AssetScope> acceptedScopesByAsset = new java.util.HashMap<>();
+            if (approvedSub.getAcceptedAssetScopes() != null) {
+                for (AssetScope scope : approvedSub.getAcceptedAssetScopes()) {
+                    if (scope.getAssetId() != null) {
+                        acceptedScopesByAsset.put(scope.getAssetId(), scope);
+                    }
+                }
+            }
+
             List<SubscribedAsset> subscribedAssets = new java.util.ArrayList<>();
             for (Asset asset : applicableAssets) {
                 subscribedAssets.add(SubscribedAsset.builder()
@@ -264,6 +274,7 @@ public class CreateSubscriptionGrant implements RouteHandler {
                         .assetRevision(asset.getRevision())
                         .status(assetStatus)
                         .targetName(targetNamesByAsset.get(asset.getId()))
+                        .assetScope(acceptedScopesByAsset.get(asset.getId()))
                         .grantedTimestamp(isManual ? null : now)
                         .build());
             }

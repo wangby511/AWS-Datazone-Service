@@ -221,6 +221,7 @@ structure DecisionCommentInput {
     @required
     identifier: String
     decisionComment: String
+    assetScopes: DocumentList
 }
 
 structure SubscriptionRequestOutput {

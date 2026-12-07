@@ -7,6 +7,7 @@ import com.example.dto.CreateAssetRevisionRequest;
 import com.example.dto.FormInput;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.AssetFilter;
 import com.example.model.AssetType;
 import com.example.model.Domain;
 import com.example.model.FormOutput;
@@ -16,8 +17,10 @@ import com.example.model.GlossaryTerm;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
+import com.example.model.StatusEnums.FilterStatus;
 import com.example.model.StatusEnums.ProjectStatus;
 import com.example.model.UserProfile;
+import com.example.utils.AssetFilterValidator;
 import com.example.utils.AuthorizationUtils;
 import com.example.utils.CallerContextUtils;
 import com.example.utils.CatalogGovernanceUtils;
@@ -27,6 +30,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 import software.amazon.awssdk.enhanced.dynamodb.Key;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -44,6 +49,7 @@ public class CreateAssetRevision implements RouteHandler {
     private final DynamoDbTable<FormType> formTypeTable;
     private final DynamoDbTable<GlossaryTerm> glossaryTermTable;
     private final DynamoDbTable<Glossary> glossaryTable;
+    private final DynamoDbTable<AssetFilter> assetFilterTable;
     private final ObjectMapper mapper;
 
     public CreateAssetRevision(
@@ -51,7 +57,7 @@ public class CreateAssetRevision implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
-        this(assetTable, domainTable, projectTable, null, null, null, null, null, null, mapper);
+        this(assetTable, domainTable, projectTable, null, null, null, null, null, null, null, mapper);
     }
 
     public CreateAssetRevision(
@@ -61,7 +67,7 @@ public class CreateAssetRevision implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
-        this(assetTable, domainTable, projectTable, membershipTable, userProfileTable, null, null, null, null, mapper);
+        this(assetTable, domainTable, projectTable, membershipTable, userProfileTable, null, null, null, null, null, mapper);
     }
 
     public CreateAssetRevision(
@@ -75,7 +81,7 @@ public class CreateAssetRevision implements RouteHandler {
             DynamoDbTable<GlossaryTerm> glossaryTermTable,
             ObjectMapper mapper) {
         this(assetTable, domainTable, projectTable, membershipTable, userProfileTable,
-                assetTypeTable, formTypeTable, glossaryTermTable, null, mapper);
+                assetTypeTable, formTypeTable, glossaryTermTable, null, null, mapper);
     }
 
     public CreateAssetRevision(
@@ -89,6 +95,22 @@ public class CreateAssetRevision implements RouteHandler {
             DynamoDbTable<GlossaryTerm> glossaryTermTable,
             DynamoDbTable<Glossary> glossaryTable,
             ObjectMapper mapper) {
+        this(assetTable, domainTable, projectTable, membershipTable, userProfileTable,
+                assetTypeTable, formTypeTable, glossaryTermTable, glossaryTable, null, mapper);
+    }
+
+    public CreateAssetRevision(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<AssetType> assetTypeTable,
+            DynamoDbTable<FormType> formTypeTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            DynamoDbTable<AssetFilter> assetFilterTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.domainTable = domainTable;
         this.projectTable = projectTable;
@@ -98,6 +120,7 @@ public class CreateAssetRevision implements RouteHandler {
         this.formTypeTable = formTypeTable;
         this.glossaryTermTable = glossaryTermTable;
         this.glossaryTable = glossaryTable;
+        this.assetFilterTable = assetFilterTable;
         this.mapper = mapper;
     }
 
@@ -248,9 +271,50 @@ public class CreateAssetRevision implements RouteHandler {
             assetTable.putItem(revRecord);
             assetTable.putItem(latestRecord);
 
+            // Re-validate attached AssetFilters when asset schema metadata changes (marks drifted filters INVALID)
+            if (assetFilterTable != null && formsOutput != null) {
+                revalidateAssetFilters(domainIdentifier, latestRecord);
+            }
+
             return ResponseUtils.json(201, latestRecord, mapper);
         } catch (Exception e) {
             return ResponseUtils.internalError("Error creating asset revision: " + e.getMessage(), mapper);
+        }
+    }
+
+    private void revalidateAssetFilters(String domainId, Asset updatedAsset) {
+        var idx = assetFilterTable.index(Constants.GSI_BY_ASSET);
+        if (idx == null) {
+            return;
+        }
+        QueryEnhancedRequest req = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(updatedAsset.getId()).build()))
+                .build();
+        var pages = idx.query(req);
+        if (pages == null) {
+            return;
+        }
+        for (var page : pages) {
+            for (AssetFilter filter : page.items()) {
+                if (!domainId.equals(filter.getDomainId())) {
+                    continue;
+                }
+                try {
+                    AssetFilterValidator.FilterEvaluation eval = AssetFilterValidator.validateAndEvaluate(
+                            filter.getConfiguration(), updatedAsset, mapper);
+                    if (filter.getStatus() != FilterStatus.VALID || filter.getErrorMessage() != null) {
+                        filter.setStatus(FilterStatus.VALID);
+                        filter.setErrorMessage(null);
+                        filter.setEffectiveColumnNames(eval.effectiveColumnNames());
+                        filter.setEffectiveRowFilter(eval.effectiveRowFilter());
+                        assetFilterTable.putItem(filter);
+                    }
+                } catch (IllegalArgumentException e) {
+                    filter.setStatus(FilterStatus.INVALID);
+                    filter.setErrorMessage(e.getMessage());
+                    assetFilterTable.putItem(filter);
+                }
+            }
         }
     }
 }

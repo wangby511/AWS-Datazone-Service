@@ -278,4 +278,12 @@ public class StatusEnums {
     public static enum DataProductItemType {
         ASSET
     }
+
+    /**
+     * AssetFilter 校验状态（对齐 AWS DataZone FilterStatus）。
+     */
+    public static enum FilterStatus {
+        VALID,
+        INVALID
+    }
 }

@@ -2,6 +2,7 @@ package com.example.model;
 
 import com.example.constant.Constants;
 import com.example.model.StatusEnums.SubscriptionStatus;
+import com.example.model.SubscriptionGrant.AssetScope;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -10,6 +11,8 @@ import lombok.NoArgsConstructor;
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbBean;
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbPartitionKey;
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbSecondaryPartitionKey;
+
+import java.util.List;
 
 @DynamoDbBean
 @Data
@@ -40,6 +43,12 @@ public class Subscription {
     private SubscribedListing subscribedListing;
 
     private SubscribedPrincipal subscribedPrincipal;
+
+    /**
+     * Approved AssetFilter scopes captured at AcceptSubscriptionRequest time and propagated to all grants
+     * (both AUTOMATIC grants and subsequent manual CreateSubscriptionGrant calls).
+     */
+    private List<AssetScope> acceptedAssetScopes;
 
     private String createdAt;
 
@@ -75,5 +84,10 @@ public class Subscription {
     @DynamoDbSecondaryPartitionKey(indexNames = Constants.GSI_BY_APPROVER_PROJECT)
     public String getApproverProjectId() {
         return approverProjectId;
+    }
+
+    @JsonIgnore
+    public List<AssetScope> getAcceptedAssetScopes() {
+        return acceptedAssetScopes;
     }
 }

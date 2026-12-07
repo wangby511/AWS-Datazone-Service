@@ -80,6 +80,10 @@ public class IdUtils {
         return generateRandomId(Constants.DATA_PRODUCT_ID_LENGTH);
     }
 
+    public static String generateAssetFilterId() {
+        return generateRandomId(Constants.ASSET_FILTER_ID_LENGTH);
+    }
+
     public static String buildTypeKey(String domainId, String typeName) {
         if (typeName == null || typeName.isBlank()) {
             return null;

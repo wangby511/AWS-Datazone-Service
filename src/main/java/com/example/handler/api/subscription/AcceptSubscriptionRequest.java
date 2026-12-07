@@ -4,14 +4,17 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.dto.DecisionCommentRequest;
+import com.example.dto.DecisionCommentRequest.AcceptedAssetScope;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.AssetFilter;
 import com.example.model.DataProduct;
 import com.example.model.DataProduct.DataProductItem;
 import com.example.model.Domain;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
+import com.example.model.StatusEnums.FilterStatus;
 import com.example.model.StatusEnums.ListingStatus;
 import com.example.model.StatusEnums.ProjectStatus;
 import com.example.model.StatusEnums.SubscriptionGrantCreationMode;
@@ -23,6 +26,7 @@ import com.example.model.SubscribedListing;
 import com.example.model.SubscribedPrincipal;
 import com.example.model.Subscription;
 import com.example.model.SubscriptionGrant;
+import com.example.model.SubscriptionGrant.AssetScope;
 import com.example.model.SubscriptionGrant.GrantedEntity;
 import com.example.model.SubscriptionGrant.ListingRevision;
 import com.example.model.SubscriptionGrant.SubscribedAsset;
@@ -56,6 +60,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final DynamoDbTable<DataProduct> dataProductTable;
+    private final DynamoDbTable<AssetFilter> assetFilterTable;
     private final ObjectMapper mapper;
 
     public AcceptSubscriptionRequest(
@@ -68,7 +73,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
         this(requestTable, subscriptionTable, targetTable, grantTable, assetTable,
-                domainTable, projectTable, null, null, null, mapper);
+                domainTable, projectTable, null, null, null, null, mapper);
     }
 
     public AcceptSubscriptionRequest(
@@ -83,7 +88,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
         this(requestTable, subscriptionTable, targetTable, grantTable, assetTable,
-                domainTable, projectTable, membershipTable, userProfileTable, null, mapper);
+                domainTable, projectTable, membershipTable, userProfileTable, null, null, mapper);
     }
 
     public AcceptSubscriptionRequest(
@@ -97,6 +102,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<AssetFilter> assetFilterTable,
             ObjectMapper mapper) {
         this.requestTable = requestTable;
         this.subscriptionTable = subscriptionTable;
@@ -108,6 +114,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
         this.dataProductTable = dataProductTable;
+        this.assetFilterTable = assetFilterTable;
         this.mapper = mapper;
     }
 
@@ -208,6 +215,62 @@ public class AcceptSubscriptionRequest implements RouteHandler {
                 }
             }
 
+            // Validate optional assetScopes (AssetFilter bindings for fine-grained row/column access)
+            Map<String, AssetScope> scopesByAssetId = new java.util.LinkedHashMap<>();
+            if (reqBody.getAssetScopes() != null && !reqBody.getAssetScopes().isEmpty()) {
+                java.util.Set<String> validAssetIds = new java.util.HashSet<>();
+                for (Asset a : grantableAssets) {
+                    validAssetIds.add(a.getId());
+                }
+                for (AcceptedAssetScope scope : reqBody.getAssetScopes()) {
+                    if (scope == null || scope.getAssetId() == null || !validAssetIds.contains(scope.getAssetId())) {
+                        return ResponseUtils.validationError(
+                                "assetScopes references assetId '" + (scope != null ? scope.getAssetId() : null)
+                                        + "' which is not part of this subscribed listing.", mapper);
+                    }
+                    if (scopesByAssetId.containsKey(scope.getAssetId())) {
+                        return ResponseUtils.validationError(
+                                "Duplicate assetId '" + scope.getAssetId() + "' in assetScopes.", mapper);
+                    }
+                    if (scope.getFilterIds() == null || scope.getFilterIds().isEmpty()) {
+                        return ResponseUtils.validationError(
+                                "assetScopes.filterIds must contain at least one filterId.", mapper);
+                    }
+                    java.util.Set<String> dedupedFilterIds = new java.util.LinkedHashSet<>();
+                    for (String filterId : scope.getFilterIds()) {
+                        if (filterId == null || !filterId.matches(Constants.ASSET_FILTER_ID_REGEX)) {
+                            return ResponseUtils.validationError(
+                                    "Invalid filterId format in assetScopes: " + filterId, mapper);
+                        }
+                        if (!dedupedFilterIds.add(filterId)) {
+                            return ResponseUtils.validationError(
+                                    "Duplicate filterId '" + filterId + "' in assetScopes for asset '"
+                                            + scope.getAssetId() + "'.", mapper);
+                        }
+                        if (assetFilterTable != null) {
+                            AssetFilter af = assetFilterTable.getItem(Key.builder().partitionValue(filterId).build());
+                            if (af == null
+                                    || !domainIdentifier.equals(af.getDomainId())
+                                    || !scope.getAssetId().equals(af.getAssetId())) {
+                                return ResponseUtils.notFoundError(
+                                        "AssetFilter '" + filterId + "' not found for asset '" + scope.getAssetId() + "'.",
+                                        mapper);
+                            }
+                            if (af.getStatus() != FilterStatus.VALID) {
+                                return ResponseUtils.conflictError(
+                                        "AssetFilter '" + filterId + "' is not VALID (status: " + af.getStatus() + ").",
+                                        mapper);
+                            }
+                        }
+                    }
+                    scopesByAssetId.put(scope.getAssetId(), AssetScope.builder()
+                            .assetId(scope.getAssetId())
+                            .filterIds(new java.util.ArrayList<>(dedupedFilterIds))
+                            .status("ACTIVE")
+                            .build());
+                }
+            }
+
             // Re-validate no duplicate APPROVED subscription exists for (consumerProject, listing)
             if (hasApprovedSubscription(subscribedListing.getId(), subReq.getRequesterProjectId())) {
                 return ResponseUtils.conflictError(
@@ -230,6 +293,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
                     .retainPermissions(false)
                     .subscribedListing(subscribedListing)
                     .subscribedPrincipal(principal)
+                    .acceptedAssetScopes(scopesByAssetId.isEmpty() ? null : new java.util.ArrayList<>(scopesByAssetId.values()))
                     .createdAt(now)
                     .createdBy("SYSTEM")
                     .updatedAt(now)
@@ -240,7 +304,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
 
             // Auto-create SubscriptionGrants for consumer project's AUTOMATIC SubscriptionTargets whose applicableAssetTypes match
             autoCreateGrants(domainIdentifier, subscriptionId, subReq.getRequesterProjectId(),
-                    subscribedListing, grantableAssets, now);
+                    subscribedListing, grantableAssets, scopesByAssetId, now);
 
             String caller = CallerContextUtils.resolveCallerId(request);
             // Transition SubscriptionRequest to ACCEPTED and link the created Subscription
@@ -265,6 +329,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             String consumerProjectId,
             SubscribedListing subscribedListing,
             List<Asset> grantableAssets,
+            Map<String, AssetScope> scopesByAssetId,
             String now) {
         QueryEnhancedRequest byProject = QueryEnhancedRequest.builder()
                 .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(consumerProjectId).build()))
@@ -282,6 +347,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
                                 .assetId(asset.getId())
                                 .assetRevision(asset.getRevision())
                                 .status(SubscriptionGrantStatus.GRANTED)
+                                .assetScope(scopesByAssetId.get(asset.getId()))
                                 .grantedTimestamp(now)
                                 .build());
                     }

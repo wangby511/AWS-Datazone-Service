@@ -4,8 +4,8 @@
 [![Build](https://img.shields.io/badge/Build-Maven-blue)](https://maven.apache.org/)
 [![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20DynamoDB-yellow)](https://aws.amazon.com/)
 
-A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simulates core resource management workflows from the [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html). It provides end-to-end coverage across **multi-tenant RBAC governance, catalog schema & business glossary governance, enterprise packaged consumption (`DataProduct`), and data production-to-consumption workflows**:
-**Domain / DomainUnit / UserProfile → Project / ProjectMembership → FormType / AssetType / Glossary / GlossaryTerm → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / DataProduct / Listing / Search → SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant** (**91** `/v2` RESTful routes, **19** DynamoDB tables).
+A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simulates core resource management workflows from the [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html). It provides end-to-end coverage across **multi-tenant RBAC governance, catalog schema & business glossary governance, enterprise packaged consumption (`DataProduct` & `AssetFilter`), and data production-to-consumption workflows**:
+**Domain / DomainUnit / UserProfile → Project / ProjectMembership → FormType / AssetType / Glossary / GlossaryTerm → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / AssetFilter / DataProduct / Listing / Search → SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant** (**96** `/v2` RESTful routes, **20** DynamoDB tables).
 
 ## 📚 Table of Contents
 - [Architecture](#-architecture)
@@ -13,23 +13,25 @@ A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simula
 - [API Reference](#-api-reference)
   - [1. Domain / DomainUnit / UserProfile / Project / Membership](#1-domain--domainunit--userprofile--project--membership-apis)
   - [2. EnvironmentProfile & Environment](#2-environmentprofile--environment-apis)
-  - [3. Asset / DataProduct / Listing / Search / FormType / AssetType / Glossary](#3-asset--dataproduct--listing--search--formtype--assettype--glossary-apis)
+  - [3. Asset / AssetFilter / DataProduct / Listing / Search / FormType / AssetType / Glossary](#3-asset--assetfilter--dataproduct--listing--search--formtype--assettype--glossary-apis)
   - [4. DataSource & DataSourceRun](#4-datasource--datasourcerun-apis)
   - [5. SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant](#5-subscriptiontarget--subscriptionrequest--subscription--subscriptiongrant-apis)
 - [Developer Guide](#-developer-guide)
 
 ## 🏗 Architecture
 
-* **Contract Layer (Spec-First / Smithy 2.0)**: `smithy/model/*.smithy` defines all 91 DataZone APIs using AWS standard `restJson1`, `@cors`, and `@aws.apigateway#integration` traits as the single source of truth. Running `mvn clean package` validates the model during `generate-resources` and generates an API Gateway-ready OpenAPI 3.0 spec (`target/smithy/openapi/openapi/DataZoneService.openapi.json`) consumed directly by CDK `SpecRestApi` (Smithy runs strictly as a build-time Maven plugin and is never bundled into the Lambda Fat Jar).
+* **Contract Layer (Spec-First / Smithy 2.0)**: `smithy/model/*.smithy` defines all 96 DataZone APIs using AWS standard `restJson1`, `@cors`, and `@aws.apigateway#integration` traits as the single source of truth. Running `mvn clean package` validates the model during `generate-resources` and generates an API Gateway-ready OpenAPI 3.0 spec (`target/smithy/openapi/openapi/DataZoneService.openapi.json`) consumed directly by CDK `SpecRestApi` (Smithy runs strictly as a build-time Maven plugin and is never bundled into the Lambda Fat Jar).
 * **Compute Layer**: AWS Lambda (Java 17) handles API Gateway proxy integration events.
-* **Routing & Dispatch Layer**: `EnvironmentDispatcher` + Trie-based `RouteRouter` dispatch all 91 `/v2` routes (supporting both O(1) explicit `SpecRestApi` route templates and `{proxy+}` dynamic path resolution). Unit tests enforce 1-to-1 route parity between the Smithy model and Java dispatcher, returning AWS-style JSON responses and `x-amzn-ErrorType` headers.
+* **Routing & Dispatch Layer**: `EnvironmentDispatcher` + Trie-based `RouteRouter` dispatch all 96 `/v2` routes (supporting both O(1) explicit `SpecRestApi` route templates and `{proxy+}` dynamic path resolution). Unit tests enforce 1-to-1 route parity between the Smithy model and Java dispatcher, returning AWS-style JSON responses and `x-amzn-ErrorType` headers.
 * **Multi-Tenant Authorization Layer (RBAC)**: `CallerContextUtils` (supports `x-datazone-user-id` header or API Gateway IAM SigV4 `requestContext.identity.userArn`, defaulting to `"SYSTEM"`) and `AuthorizationUtils` enforce `ProjectMembership` roles and inherited `DomainUnit` ownership (blocking `DEACTIVATED` / `NOT_ASSIGNED` users and returning `403 AccessDeniedException` on unauthorized calls):
   * `PROJECT_OWNER`: `Update/DeleteProject`, `Create/DeleteProjectMembership`, `Create/Update/DeleteEnvironmentProfile`, `Create/Update/DeleteSubscriptionTarget`, `Accept/RejectSubscriptionRequest`, `CancelSubscription` (consumer), `RevokeSubscription` (approver).
-  * `PROJECT_OWNER` / `PROJECT_CONTRIBUTOR`: `Create/Update/DeleteEnvironment`, `Create/DeleteAsset`, `CreateAssetRevision`, `Create/DeleteDataProduct`, `CreateDataProductRevision`, `CreateListingChangeSet`, `Create/DeleteFormType`, `Create/DeleteAssetType`, `Create/Update/DeleteGlossary`, `Create/Update/DeleteGlossaryTerm`, `Create/Update/DeleteDataSource`, `StartDataSourceRun`, `CreateSubscriptionRequest`, `Create/DeleteSubscriptionGrant`.
+  * `PROJECT_OWNER` / `PROJECT_CONTRIBUTOR`: `Create/Update/DeleteEnvironment`, `Create/DeleteAsset`, `CreateAssetRevision`, `Create/Update/DeleteAssetFilter`, `Create/DeleteDataProduct`, `CreateDataProductRevision`, `CreateListingChangeSet`, `Create/DeleteFormType`, `Create/DeleteAssetType`, `Create/Update/DeleteGlossary`, `Create/Update/DeleteGlossaryTerm`, `Create/Update/DeleteDataSource`, `StartDataSourceRun`, `CreateSubscriptionRequest`, `Create/DeleteSubscriptionGrant`.
   * `DomainUnit` Owner (direct owner or inherited from any ancestor unit): `Create/Update/DeleteDomainUnit`, `Add/RemoveEntityOwner`.
 * **Catalog Schema & Glossary Governance**: `FormSchemaValidator` and `CatalogGovernanceUtils` parse `FormType.model.smithy` DSL and validate required forms, `@required` fields, JSON value types, and undeclared fields in real time during `CreateAsset`, `CreateAssetRevision`, `CreateDataProduct`, `CreateDataProductRevision`, `CreateProject`, and `UpdateProject`, while verifying `GlossaryTerm` existence and `ENABLED` status.
-* **Enterprise Packaged Consumption (`DataProduct`)**: Bundle multiple same-project `Asset` revisions into versioned, publishable `DataProduct` packages (`CreateListingChangeSet(DATA_PRODUCT)`, `Search(DATA_PRODUCT)`, `SearchListings`, `GetListing`, and multi-asset `SubscriptionGrant` provisioning).
-* **Persistence Layer** (19 DynamoDB tables via AWS SDK v2 Enhanced Client):
+* **Enterprise Packaged Consumption & Fine-Grained Filtering (`DataProduct` & `AssetFilter`)**:
+  * Bundle multiple same-project `Asset` revisions into versioned, publishable `DataProduct` packages (`CreateListingChangeSet(DATA_PRODUCT)`, `Search(DATA_PRODUCT)`, `SearchListings`, `GetListing`, and multi-asset `SubscriptionGrant` provisioning).
+  * Define column-level (`columnConfiguration`) or row-level (`rowConfiguration`, 12 recursive predicate operators) `AssetFilter`s validated by `AssetFilterValidator` (mutually exclusive union + asset schema column validation, computing `effectiveColumnNames` / `effectiveRowFilter`). `CreateAssetRevision` automatically re-validates attached filters on schema drift (`VALID` ↔ `INVALID` with `errorMessage`), and `AcceptSubscriptionRequest` binds `assetScopes.filterIds` onto both automatic and subsequent manual `SubscriptionGrant`s.
+* **Persistence Layer** (20 DynamoDB tables via AWS SDK v2 Enhanced Client):
   * **Domain** (`DOMAIN_TABLE_NAME`): PK `id`
   * **DomainUnit** (`DOMAIN_UNIT_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-parent`
   * **UserProfile** (`USER_PROFILE_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-user-key`
@@ -38,6 +40,7 @@ A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simula
   * **EnvironmentProfile** (`ENV_PROFILE_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-project`
   * **Environment** (`ENV_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-project`, `by-profile`
   * **Asset** (`ASSET_TABLE_NAME`): Composite PK `id` + `revisionKey` (`LATEST` / `REV#<n>`), GSIs `by-domain`, `by-project`, `by-external-id`, `by-listing-id`
+  * **AssetFilter** (`ASSET_FILTER_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-asset`
   * **DataProduct** (`DATA_PRODUCT_TABLE_NAME`): Composite PK `id` + `revisionKey` (`LATEST` / `REV#<n>`), GSIs `by-domain`, `by-project`, `by-listing-id`
   * **FormType** (`FORM_TYPE_TABLE_NAME`): Composite PK `typeKey` (`<domainId>#<name>`) + `revisionKey` (`LATEST` / `REV#<n>`), GSIs `by-domain`, `by-project`
   * **AssetType** (`ASSET_TYPE_TABLE_NAME`): Composite PK `typeKey` (`<domainId>#<name>`) + `revisionKey` (`LATEST` / `REV#<n>`), GSIs `by-domain`, `by-project`
@@ -78,12 +81,12 @@ mvn clean test      # Run unit tests only
 * `POST/GET /v2/domains/{domainIdentifier}/environments` (supports both V1 `environmentProfileIdentifier` and V2 `environmentConfigurationId`)
 * `GET/PATCH/DELETE /v2/domains/{domainIdentifier}/environments/{identifier}` (blocks deletion if `DataSource`, `SubscriptionTarget`, or active `SubscriptionGrant` exists)
 
-### 3. Asset / DataProduct / Listing / Search / FormType / AssetType / Glossary APIs
+### 3. Asset / AssetFilter / DataProduct / Listing / Search / FormType / AssetType / Glossary APIs
 * **Asset / Listing / Search**:
   * `POST /v2/domains/{domainIdentifier}/assets` (`CreateAsset`, real-time validation of `AssetType` required forms, `FormType` Smithy schemas, and `GlossaryTerm` status, 201)
   * `GET /v2/domains/{domainIdentifier}/assets/{identifier}` (`GetAsset`, `?revision=`)
-  * `POST /v2/domains/{domainIdentifier}/assets/{identifier}/revisions` (`CreateAssetRevision`, real-time schema & glossary validation, 201)
-  * `DELETE /v2/domains/{domainIdentifier}/assets/{identifier}` (`DeleteAsset`, blocks `ACTIVE` listings, `APPROVED` subscriptions, and assets packaged in a `DataProduct`; cleans up all revisions, 204)
+  * `POST /v2/domains/{domainIdentifier}/assets/{identifier}/revisions` (`CreateAssetRevision`, real-time schema & glossary validation + automatic re-evaluation of attached `AssetFilter`s on schema drift, 201)
+  * `DELETE /v2/domains/{domainIdentifier}/assets/{identifier}` (`DeleteAsset`, blocks `ACTIVE` listings, `APPROVED` subscriptions, assets packaged in a `DataProduct`, and attached `AssetFilter`s referenced by active `SubscriptionGrant`s; cleans up all revisions and unreferenced filters, 204)
   * `POST /v2/domains/{domainIdentifier}/search` (`Search`, supports all 4 `searchScope` values: `ASSET`, `DATA_PRODUCT`, `GLOSSARY`, `GLOSSARY_TERM`)
   * `POST /v2/domains/{domainIdentifier}/listings/change-set` (`CreateListingChangeSet`, supports `PUBLISH` / `UNPUBLISH` for both `ASSET` and `DATA_PRODUCT`, 200)
   * `POST /v2/domains/{domainIdentifier}/listings/search` (`SearchListings`, returns catalog-visible `ACTIVE` `assetListing` and `dataProductListing` items, 200)
@@ -94,6 +97,10 @@ mvn clean test      # Run unit tests only
   * `POST /v2/domains/{domainIdentifier}/data-products/{identifier}/revisions` (`CreateDataProductRevision`, auto-increments revision with full validation, 201)
   * `GET /v2/domains/{domainIdentifier}/data-products/{identifier}/revisions` (`ListDataProductRevisions`, 200)
   * `DELETE /v2/domains/{domainIdentifier}/data-products/{identifier}` (`DeleteDataProduct`, blocks `ACTIVE` listings and `APPROVED` subscriptions, deletes all revisions, 204)
+* **AssetFilter** (column-level & row-level fine-grained access filters):
+  * `POST /v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters` (`CreateAssetFilter`, enforces `columnConfiguration` vs `rowConfiguration` union exclusivity and column schema validation, computes `effectiveColumnNames` / `effectiveRowFilter`, 201)
+  * `GET /v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters` (`ListAssetFilters`, `?status=VALID|INVALID`, returns AWS `AssetFilterSummary` items, 200)
+  * `GET / PATCH / DELETE /v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters/{identifier}` (blocks deletion if referenced by an active `SubscriptionGrant.assets[].assetScope.filterIds`, 204)
 * **FormType / AssetType / SearchTypes**:
   * `POST /v2/domains/{domainIdentifier}/form-types` (`CreateFormType`, parses and validates Smithy DSL, supports same-project revision increments, 201) · `GET/DELETE .../form-types/{formTypeIdentifier}` (supports built-in `amazon.datazone.*` managed types; blocks deletion if referenced by `AssetType`, `Asset`, or `DataProduct`)
   * `POST /v2/domains/{domainIdentifier}/asset-types` (`CreateAssetType`, validates referenced `FormType`s exist and are `ENABLED`, supports revision increments, 201) · `GET/DELETE .../asset-types/{identifier}` (blocks deletion if referenced by any `Asset`)
@@ -117,14 +124,14 @@ mvn clean test      # Run unit tests only
   * `POST /v2/domains/{domainIdentifier}/subscription-requests` (`CreateSubscriptionRequest`, verifies target `Asset` or `DataProduct` listing is `ACTIVE`, blocks self-subscription, prevents duplicate `PENDING` requests and duplicate `APPROVED` subscriptions, initial status `PENDING`, 201)
   * `GET /v2/domains/{domainIdentifier}/subscription-requests` (`ListSubscriptionRequests`, `?approverProjectId=&owningProjectId=&subscribedListingId=&status=`)
   * `GET / PATCH / DELETE /v2/domains/{domainIdentifier}/subscription-requests/{identifier}` (only `PENDING` requests can be updated or deleted)
-  * `PUT /v2/domains/{domainIdentifier}/subscription-requests/{identifier}/accept` (`AcceptSubscriptionRequest`, transitions to `ACCEPTED`, provisions `Subscription(APPROVED)`, and auto-issues single-asset or multi-asset `DataProduct` `SubscriptionGrant(COMPLETED/GRANTED)` for matching `AUTOMATIC` `SubscriptionTarget`s, 200)
+  * `PUT /v2/domains/{domainIdentifier}/subscription-requests/{identifier}/accept` (`AcceptSubscriptionRequest`, validates and persists `assetScopes.filterIds`, transitions to `ACCEPTED`, provisions `Subscription(APPROVED)`, and auto-issues single-asset or multi-asset `DataProduct` `SubscriptionGrant(COMPLETED/GRANTED)` for matching `AUTOMATIC` `SubscriptionTarget`s, 200)
   * `PUT /v2/domains/{domainIdentifier}/subscription-requests/{identifier}/reject` (`RejectSubscriptionRequest`, transitions to `REJECTED`, 200)
 * **Subscription** (active subscription management):
   * `GET /v2/domains/{domainIdentifier}/subscriptions` (`ListSubscriptions`, `?owningProjectId=&approverProjectId=&subscribedListingId=&subscriptionRequestIdentifier=&status=`)
   * `PUT /v2/domains/{domainIdentifier}/subscriptions/{identifier}/cancel` (`CancelSubscription`, `APPROVED -> CANCELLED`, revokes linked `SubscriptionGrant`s, 200)
   * `PUT /v2/domains/{domainIdentifier}/subscriptions/{identifier}/revoke` (`RevokeSubscription`, `APPROVED -> REVOKED`, revokes linked `SubscriptionGrant`s unless `retainPermissions=true`, 200)
 * **SubscriptionGrant** (actual permission provisioning & status callbacks):
-  * `POST /v2/domains/{domainIdentifier}/subscription-grants` (`CreateSubscriptionGrant`, validates `Environment`, `SubscriptionTarget`, `APPROVED` `Subscription`, and `applicableAssetTypes`; `MANUAL` mode starts `GRANT_PENDING`, `AUTOMATIC` starts `GRANTED`, 200)
+  * `POST /v2/domains/{domainIdentifier}/subscription-grants` (`CreateSubscriptionGrant`, validates `Environment`, `SubscriptionTarget`, `APPROVED` `Subscription`, and `applicableAssetTypes`, propagates approved `assetScopes` onto `SubscribedAsset`s; `MANUAL` mode starts `GRANT_PENDING`, `AUTOMATIC` starts `GRANTED`, 200)
   * `GET /v2/domains/{domainIdentifier}/subscription-grants` (`ListSubscriptionGrants`, `?environmentId=&subscriptionId=&subscriptionTargetId=&subscribedListingId=`, 200)
   * `GET /v2/domains/{domainIdentifier}/subscription-grants/{identifier}` (`GetSubscriptionGrant`, 200)
   * `PATCH /v2/domains/{domainIdentifier}/subscription-grants/{identifier}/status/{assetIdentifier}` (`UpdateSubscriptionGrantStatus`, updates per-asset grant status/failure reason and recalculates `overallStatus`, 200)
@@ -137,8 +144,8 @@ mvn clean test      # Run unit tests only
 ### End-to-End Production & Consumption Flow
 ```text
 [Producer Project]
-  Environment -> DataSource -> DataSourceRun -> Asset(REV#1..N)
-                                                      │
+  Environment -> DataSource -> DataSourceRun -> Asset(REV#1..N) [+ AssetFilter]
+                                                      │                 │
                                                       ├─(Optional)──► DataProduct(REV#1..N)
                                                       ▼                 ▼
                                                --(PUBLISH)--> Listing(ACTIVE)
@@ -148,7 +155,7 @@ mvn clean test      # Run unit tests only
 [Consumer Project]
   Environment -> SubscriptionTarget        CreateSubscriptionRequest(PENDING) ◄────┘
                         │                           │
-                        │                    Accept / Reject
+                        │              Accept(+assetScopes) / Reject
                         │                           │ (Accept)
                         │                           ▼
                         │                 Subscription(APPROVED) -> Cancel / Revoke
@@ -158,4 +165,4 @@ mvn clean test      # Run unit tests only
 ```
 
 * **`DeleteProject` Deletion Guards**: Unless `skipDeletionCheck=true`, blocks deletion when the project owns any `APPROVED` Subscription, `PENDING` SubscriptionRequest, `SubscriptionTarget`, `DataSource`, `Environment`, `EnvironmentProfile`, `DataProduct`, `Asset`, `Glossary`, `AssetType`, or `FormType`.
-* **`DeleteDomain?cascadeDelete=true` Cascade Order**: `SubscriptionGrant → Subscription → SubscriptionRequest → SubscriptionTarget → DataSourceRun → DataSource → DataProduct (all revisions) → Asset (all revisions) → GlossaryTerm → Glossary → AssetType → FormType → Environment → EnvironmentProfile → ProjectMembership → Project → DomainUnit → UserProfile → Domain`.
+* **`DeleteDomain?cascadeDelete=true` Cascade Order**: `SubscriptionGrant → Subscription → SubscriptionRequest → SubscriptionTarget → DataSourceRun → DataSource → DataProduct (all revisions) → AssetFilter → Asset (all revisions) → GlossaryTerm → Glossary → AssetType → FormType → Environment → EnvironmentProfile → ProjectMembership → Project → DomainUnit → UserProfile → Domain`.

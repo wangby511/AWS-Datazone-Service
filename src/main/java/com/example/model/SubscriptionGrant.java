@@ -106,9 +106,22 @@ public class SubscriptionGrant {
         private String assetRevision;
         private SubscriptionGrantStatus status;
         private String targetName;
+        private AssetScope assetScope;
         private String grantedTimestamp;
         private String failureTimestamp;
         private FailureCause failureCause;
+    }
+
+    @DynamoDbBean
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class AssetScope {
+        private String assetId;
+        private List<String> filterIds;
+        private String status;
+        private String errorMessage;
     }
 
     @DynamoDbBean

@@ -111,3 +111,112 @@ structure DataProductOutput {
     firstRevisionCreatedAt: String
     firstRevisionCreatedBy: String
 }
+
+// ============================================================
+// AssetFilter API (/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters)
+// ============================================================
+
+@http(method: "POST", uri: "/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters", code: 201)
+operation CreateAssetFilter {
+    input: CreateAssetFilterInput
+    output: AssetFilterOutput
+}
+
+@readonly
+@http(method: "GET", uri: "/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters", code: 200)
+operation ListAssetFilters {
+    input: ListAssetFiltersInput
+    output: PaginatedListOutput
+}
+
+@readonly
+@http(method: "GET", uri: "/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters/{identifier}", code: 200)
+operation GetAssetFilter {
+    input: AssetFilterIdInput
+    output: AssetFilterOutput
+}
+
+@http(method: "PATCH", uri: "/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters/{identifier}", code: 200)
+operation UpdateAssetFilter {
+    input: UpdateAssetFilterInput
+    output: AssetFilterOutput
+}
+
+@idempotent
+@http(method: "DELETE", uri: "/v2/domains/{domainIdentifier}/assets/{assetIdentifier}/filters/{identifier}", code: 204)
+operation DeleteAssetFilter {
+    input: AssetFilterIdInput
+    output: EmptyOutput
+}
+
+structure AssetFilterIdInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @httpLabel
+    @required
+    assetIdentifier: String
+    @httpLabel
+    @required
+    identifier: String
+}
+
+structure CreateAssetFilterInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @httpLabel
+    @required
+    assetIdentifier: String
+    @required
+    name: String
+    description: String
+    @required
+    configuration: Document
+    clientToken: String
+}
+
+structure ListAssetFiltersInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @httpLabel
+    @required
+    assetIdentifier: String
+    @httpQuery("status")
+    status: String
+    @httpQuery("maxResults")
+    maxResults: Integer
+    @httpQuery("nextToken")
+    nextToken: String
+}
+
+structure UpdateAssetFilterInput {
+    @httpLabel
+    @required
+    domainIdentifier: String
+    @httpLabel
+    @required
+    assetIdentifier: String
+    @httpLabel
+    @required
+    identifier: String
+    name: String
+    description: String
+    configuration: Document
+}
+
+structure AssetFilterOutput {
+    id: String
+    domainId: String
+    assetId: String
+    name: String
+    description: String
+    configuration: Document
+    effectiveColumnNames: StringList
+    effectiveRowFilter: String
+    status: String
+    errorMessage: String
+    createdAt: String
+    createdBy: String
+}
