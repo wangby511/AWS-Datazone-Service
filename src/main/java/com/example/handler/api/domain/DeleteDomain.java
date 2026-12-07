@@ -6,6 +6,7 @@ import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
 import com.example.model.AssetType;
+import com.example.model.DataProduct;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
 import com.example.model.Domain;
@@ -52,6 +53,7 @@ public class DeleteDomain implements RouteHandler {
     private final DynamoDbTable<AssetType> assetTypeTable;
     private final DynamoDbTable<Glossary> glossaryTable;
     private final DynamoDbTable<GlossaryTerm> glossaryTermTable;
+    private final DynamoDbTable<DataProduct> dataProductTable;
     private final ObjectMapper mapper;
 
     public DeleteDomain(
@@ -73,6 +75,7 @@ public class DeleteDomain implements RouteHandler {
             DynamoDbTable<AssetType> assetTypeTable,
             DynamoDbTable<Glossary> glossaryTable,
             DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            DynamoDbTable<DataProduct> dataProductTable,
             ObjectMapper mapper) {
         this.domainTable = domainTable;
         this.projectTable = projectTable;
@@ -92,6 +95,7 @@ public class DeleteDomain implements RouteHandler {
         this.assetTypeTable = assetTypeTable;
         this.glossaryTable = glossaryTable;
         this.glossaryTermTable = glossaryTermTable;
+        this.dataProductTable = dataProductTable;
         this.mapper = mapper;
     }
 
@@ -170,6 +174,14 @@ public class DeleteDomain implements RouteHandler {
                     for (var page : dataSourceTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
                         for (DataSource ds : page.items()) {
                             dataSourceTable.deleteItem(Key.builder().partitionValue(ds.getId()).build());
+                        }
+                    }
+                    for (var page : dataProductTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                        for (DataProduct dp : page.items()) {
+                            dataProductTable.deleteItem(Key.builder()
+                                    .partitionValue(dp.getId())
+                                    .sortValue(dp.getRevisionKey())
+                                    .build());
                         }
                     }
                     for (var page : assetTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
@@ -270,6 +282,9 @@ public class DeleteDomain implements RouteHandler {
                             .build();
                     if (hasAny(assetTable, checkOneAsset)) {
                         return conflict("assets");
+                    }
+                    if (hasAny(dataProductTable, checkOneAsset)) {
+                        return conflict("data products");
                     }
                     if (hasAny(glossaryTermTable, checkOne)) {
                         return conflict("glossary terms");

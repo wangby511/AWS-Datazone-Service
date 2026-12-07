@@ -1,6 +1,8 @@
 package com.example.dto;
 
 import com.example.model.Asset;
+import com.example.model.DataProduct;
+import com.example.model.DataProduct.DataProductItem;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -23,6 +25,24 @@ public class SearchListingsResponse {
     @AllArgsConstructor
     public static class SearchListingsResultItem {
         private AssetListingItem assetListing;
+        private DataProductListingItem dataProductListing;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class DataProductListingItem {
+        private String listingId;
+        private String listingRevision;
+        private String name;
+        private String description;
+        private String entityId;
+        private String entityRevision;
+        private String owningProjectId;
+        private List<DataProductItem> items;
+        private String createdAt;
+        private String listingCreatedBy;
     }
 
     @Data
@@ -57,6 +77,25 @@ public class SearchListingsResponse {
                         .owningProjectId(asset.getOwningProjectId())
                         .createdAt(asset.getCreatedAt())
                         .listingCreatedBy(asset.getCreatedBy())
+                        .build())
+                .build();
+    }
+
+    public static SearchListingsResultItem fromDataProduct(DataProduct dp) {
+        String listingId = dp.getListing() != null ? dp.getListing().getListingId() : dp.getListingId();
+        String listingRev = dp.getListing() != null ? dp.getListing().getListingRevision() : "1";
+        return SearchListingsResultItem.builder()
+                .dataProductListing(DataProductListingItem.builder()
+                        .listingId(listingId)
+                        .listingRevision(listingRev)
+                        .name(dp.getName())
+                        .description(dp.getDescription())
+                        .entityId(dp.getId())
+                        .entityRevision(dp.getRevision())
+                        .owningProjectId(dp.getOwningProjectId())
+                        .items(dp.getItems())
+                        .createdAt(dp.getCreatedAt())
+                        .listingCreatedBy(dp.getCreatedBy())
                         .build())
                 .build();
     }

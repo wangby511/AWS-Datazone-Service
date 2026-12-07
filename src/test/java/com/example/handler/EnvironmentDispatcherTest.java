@@ -6,6 +6,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.model.Asset;
 import com.example.model.AssetType;
+import com.example.model.DataProduct;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
 import com.example.model.Domain;
@@ -89,6 +90,8 @@ class EnvironmentDispatcherTest {
     private DynamoDbTable<Glossary> mockGlossaryTable;
     @Mock
     private DynamoDbTable<GlossaryTerm> mockGlossaryTermTable;
+    @Mock
+    private DynamoDbTable<DataProduct> mockDataProductTable;
 
     private EnvironmentDispatcher createDispatcher() {
         return new EnvironmentDispatcher(
@@ -97,11 +100,12 @@ class EnvironmentDispatcherTest {
                 mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
                 mockUserProfileTable, mockProjectMembershipTable, mockDomainUnitTable,
                 mockFormTypeTable, mockAssetTypeTable, mockGlossaryTable, mockGlossaryTermTable,
+                mockDataProductTable,
                 EnvironmentDispatcher.createDefaultObjectMapper());
     }
 
     @Test
-    void testDynamoDbBeanTableSchemasForAll18Tables() {
+    void testDynamoDbBeanTableSchemasForAll19Tables() {
         TableSchema<Domain> domainSchema = TableSchema.fromBean(Domain.class);
         assertEquals("id", domainSchema.tableMetadata().primaryPartitionKey());
 
@@ -193,6 +197,13 @@ class EnvironmentDispatcherTest {
         assertEquals("id", termSchema.tableMetadata().primaryPartitionKey());
         assertEquals("domainId", termSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
         assertEquals("glossaryId", termSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_GLOSSARY));
+
+        TableSchema<DataProduct> dpSchema = TableSchema.fromBean(DataProduct.class);
+        assertEquals("id", dpSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("revisionKey", dpSchema.tableMetadata().primarySortKey().orElse(null));
+        assertEquals("domainId", dpSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
+        assertEquals("owningProjectId", dpSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_PROJECT));
+        assertEquals("listingId", dpSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_LISTING_ID));
     }
 
     @Test
@@ -266,7 +277,7 @@ class EnvironmentDispatcherTest {
     }
 
     @Test
-    void testProxyIntegrationExtractsPathParamsAndMatchesAll86Routes() {
+    void testProxyIntegrationExtractsPathParamsAndMatchesAll91Routes() {
         String domainId = "dzd-123456789012345678901234567890123456";
         String projId = "proj-123";
         String profId = "prof-123";
@@ -285,13 +296,14 @@ class EnvironmentDispatcherTest {
         String assetTypeId = "CustomAssetType";
         String glossaryId = "gl-123";
         String termId = "gt-123";
+        String dpId = "dp-123";
 
         EnvironmentDispatcher dispatcher = createDispatcher();
 
         RouteRouter router = dispatcher.getRouter();
-        assertEquals(86, router.getRegisteredRouteCount());
+        assertEquals(91, router.getRegisteredRouteCount());
 
-        // Verify every single one of the 86 routes resolves dynamically with exact HTTP method & path params
+        // Verify every single one of the 91 routes resolves dynamically with exact HTTP method & path params
         record Case(String method, String path, Map<String, String> expectedParams) {}
         List<Case> allCases = List.of(
                 // Domain (5)
@@ -398,9 +410,15 @@ class EnvironmentDispatcherTest {
                 new Case("POST", "/v2/domains/" + domainId + "/glossary-terms", Map.of("domainIdentifier", domainId)),
                 new Case("GET", "/v2/domains/" + domainId + "/glossary-terms/" + termId, Map.of("domainIdentifier", domainId, "identifier", termId)),
                 new Case("PATCH", "/v2/domains/" + domainId + "/glossary-terms/" + termId, Map.of("domainIdentifier", domainId, "identifier", termId)),
-                new Case("DELETE", "/v2/domains/" + domainId + "/glossary-terms/" + termId, Map.of("domainIdentifier", domainId, "identifier", termId))
+                new Case("DELETE", "/v2/domains/" + domainId + "/glossary-terms/" + termId, Map.of("domainIdentifier", domainId, "identifier", termId)),
+                // DataProduct (5)
+                new Case("POST", "/v2/domains/" + domainId + "/data-products", Map.of("domainIdentifier", domainId)),
+                new Case("GET", "/v2/domains/" + domainId + "/data-products/" + dpId, Map.of("domainIdentifier", domainId, "identifier", dpId)),
+                new Case("POST", "/v2/domains/" + domainId + "/data-products/" + dpId + "/revisions", Map.of("domainIdentifier", domainId, "identifier", dpId)),
+                new Case("GET", "/v2/domains/" + domainId + "/data-products/" + dpId + "/revisions", Map.of("domainIdentifier", domainId, "identifier", dpId)),
+                new Case("DELETE", "/v2/domains/" + domainId + "/data-products/" + dpId, Map.of("domainIdentifier", domainId, "identifier", dpId))
         );
-        assertEquals(86, allCases.size());
+        assertEquals(91, allCases.size());
 
         for (Case c : allCases) {
             RouteRouter.RouteMatch match = router.matchPath(c.path());

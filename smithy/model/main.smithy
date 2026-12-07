@@ -149,6 +149,13 @@ service DataZoneService {
         GetGlossaryTerm
         UpdateGlossaryTerm
         DeleteGlossaryTerm
+
+        // DataProduct (5)
+        CreateDataProduct
+        GetDataProduct
+        CreateDataProductRevision
+        ListDataProductRevisions
+        DeleteDataProduct
     ]
     errors: [
         ValidationException

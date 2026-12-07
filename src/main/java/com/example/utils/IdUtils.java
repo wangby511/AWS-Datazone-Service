@@ -76,6 +76,10 @@ public class IdUtils {
         return generateRandomId(Constants.GLOSSARY_TERM_ID_LENGTH);
     }
 
+    public static String generateDataProductId() {
+        return generateRandomId(Constants.DATA_PRODUCT_ID_LENGTH);
+    }
+
     public static String buildTypeKey(String domainId, String typeName) {
         if (typeName == null || typeName.isBlank()) {
             return null;

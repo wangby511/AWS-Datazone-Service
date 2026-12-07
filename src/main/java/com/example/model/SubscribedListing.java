@@ -6,6 +6,8 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbBean;
 
+import java.util.List;
+
 @DynamoDbBean
 @Data
 @Builder
@@ -27,6 +29,7 @@ public class SubscribedListing {
     @AllArgsConstructor
     public static class SubscribedListingItem {
         private SubscribedAssetListing assetListing;
+        private SubscribedProductListing productListing;
     }
 
     @DynamoDbBean
@@ -38,5 +41,19 @@ public class SubscribedListing {
         private String entityId;
         private String entityRevision;
         private String entityType;
+    }
+
+    @DynamoDbBean
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class SubscribedProductListing {
+        private String entityId;
+        private String entityRevision;
+        private List<String> glossaryTerms;
+        private String name;
+        private String description;
+        private List<SubscribedAssetListing> assetListings;
     }
 }

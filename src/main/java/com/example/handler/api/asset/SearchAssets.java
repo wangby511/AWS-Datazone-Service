@@ -9,6 +9,7 @@ import com.example.dto.SearchResponse;
 import com.example.dto.SearchResultItem;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.DataProduct;
 import com.example.model.Domain;
 import com.example.model.Glossary;
 import com.example.model.GlossaryTerm;
@@ -37,13 +38,14 @@ public class SearchAssets implements RouteHandler {
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<Glossary> glossaryTable;
     private final DynamoDbTable<GlossaryTerm> glossaryTermTable;
+    private final DynamoDbTable<DataProduct> dataProductTable;
     private final ObjectMapper mapper;
 
     public SearchAssets(
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
-        this(assetTable, domainTable, null, null, mapper);
+        this(assetTable, domainTable, null, null, null, mapper);
     }
 
     public SearchAssets(
@@ -52,10 +54,21 @@ public class SearchAssets implements RouteHandler {
             DynamoDbTable<Glossary> glossaryTable,
             DynamoDbTable<GlossaryTerm> glossaryTermTable,
             ObjectMapper mapper) {
+        this(assetTable, domainTable, glossaryTable, glossaryTermTable, null, mapper);
+    }
+
+    public SearchAssets(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.domainTable = domainTable;
         this.glossaryTable = glossaryTable;
         this.glossaryTermTable = glossaryTermTable;
+        this.dataProductTable = dataProductTable;
         this.mapper = mapper;
     }
 
@@ -114,6 +127,9 @@ public class SearchAssets implements RouteHandler {
             }
             if (scope == InventorySearchScope.GLOSSARY_TERM) {
                 return searchGlossaryTerms(domainIdentifier, reqBody, maxResults);
+            }
+            if (scope == InventorySearchScope.DATA_PRODUCT) {
+                return searchDataProducts(domainIdentifier, reqBody, maxResults);
             }
 
             boolean filterByProject = reqBody.getOwningProjectIdentifier() != null
@@ -270,6 +286,42 @@ public class SearchAssets implements RouteHandler {
                     continue;
                 }
                 matched.add(SearchResultItem.builder().glossaryTermItem(t).build());
+            }
+        }
+        return buildOffsetPagedResponse(matched, reqBody.getNextToken(), maxResults);
+    }
+
+    private APIGatewayProxyResponseEvent searchDataProducts(
+            String domainIdentifier, SearchRequest reqBody, int maxResults) {
+        if (dataProductTable == null) {
+            return ResponseUtils.json(200, SearchResponse.builder()
+                    .items(Collections.emptyList()).totalMatchCount(0).build(), mapper);
+        }
+        boolean filterByProject = reqBody.getOwningProjectIdentifier() != null
+                && !reqBody.getOwningProjectIdentifier().isBlank();
+        String indexName = filterByProject ? Constants.GSI_BY_PROJECT : Constants.GSI_BY_DOMAIN;
+        String partitionVal = filterByProject ? reqBody.getOwningProjectIdentifier() : domainIdentifier;
+        String queryLower = (reqBody.getSearchText() != null) ? reqBody.getSearchText().trim().toLowerCase() : null;
+
+        QueryEnhancedRequest queryReq = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder()
+                        .partitionValue(partitionVal)
+                        .sortValue(Constants.ASSET_REVISION_LATEST)
+                        .build()))
+                .build();
+
+        List<SearchResultItem> matched = new ArrayList<>();
+        for (var page : dataProductTable.index(indexName).query(queryReq)) {
+            for (DataProduct dp : page.items()) {
+                if (!domainIdentifier.equals(dp.getDomainId())) {
+                    continue;
+                }
+                if (queryLower != null && !queryLower.isEmpty()
+                        && !containsIgnoreCase(dp.getName(), queryLower)
+                        && !containsIgnoreCase(dp.getDescription(), queryLower)) {
+                    continue;
+                }
+                matched.add(SearchResultItem.builder().dataProductItem(dp).build());
             }
         }
         return buildOffsetPagedResponse(matched, reqBody.getNextToken(), maxResults);

@@ -6,6 +6,7 @@ import com.example.constant.Constants;
 import com.example.handler.EnvironmentDispatcher;
 import com.example.model.Asset;
 import com.example.model.AssetType;
+import com.example.model.DataProduct;
 import com.example.model.DataSource;
 import com.example.model.DataSourceRun;
 import com.example.model.Domain;
@@ -118,6 +119,10 @@ class DeleteDomainTest {
     private DynamoDbTable<GlossaryTerm> mockGlossaryTermTable;
     @Mock
     private DynamoDbIndex<GlossaryTerm> mockGlossaryTermIndex;
+    @Mock
+    private DynamoDbTable<DataProduct> mockDataProductTable;
+    @Mock
+    private DynamoDbIndex<DataProduct> mockDataProductIndex;
 
     private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private DeleteDomain handler;
@@ -132,7 +137,8 @@ class DeleteDomainTest {
                 mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
                 mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
                 mockUserProfileTable, mockProjectMembershipTable, mockDomainUnitTable,
-                mockFormTypeTable, mockAssetTypeTable, mockGlossaryTable, mockGlossaryTermTable, objectMapper);
+                mockFormTypeTable, mockAssetTypeTable, mockGlossaryTable, mockGlossaryTermTable,
+                mockDataProductTable, objectMapper);
     }
 
     @SuppressWarnings("unchecked")
@@ -153,6 +159,7 @@ class DeleteDomainTest {
         stubIndexQuery(mockSubTargetTable, mockSubTargetIndex, Collections.emptyList());
         stubIndexQuery(mockDataSourceTable, mockDataSourceIndex, Collections.emptyList());
         stubIndexQuery(mockAssetTable, mockAssetIndex, Collections.emptyList());
+        stubIndexQuery(mockDataProductTable, mockDataProductIndex, Collections.emptyList());
         stubIndexQuery(mockGlossaryTermTable, mockGlossaryTermIndex, Collections.emptyList());
         stubIndexQuery(mockGlossaryTable, mockGlossaryIndex, Collections.emptyList());
         stubIndexQuery(mockAssetTypeTable, mockAssetTypeIndex, Collections.emptyList());
@@ -208,7 +215,7 @@ class DeleteDomainTest {
     }
 
     @Test
-    void testCascadeDeleteRemovesEntire18TableHierarchy() {
+    void testCascadeDeleteRemovesEntire19TableHierarchy() {
         Domain existing = Domain.builder().id(VALID_DOMAIN_ID).rootDomainUnitId(ROOT_UNIT_ID).status(DomainStatus.AVAILABLE).build();
         when(mockDomainTable.getItem(any(Key.class))).thenReturn(existing);
 
@@ -224,6 +231,8 @@ class DeleteDomainTest {
                 List.of(DataSourceRun.builder().id("run-1").domainId(VALID_DOMAIN_ID).build()));
         stubIndexQuery(mockDataSourceTable, mockDataSourceIndex,
                 List.of(DataSource.builder().id("ds-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockDataProductTable, mockDataProductIndex,
+                List.of(DataProduct.builder().id("dp-1").revisionKey("LATEST").domainId(VALID_DOMAIN_ID).build()));
         stubIndexQuery(mockAssetTable, mockAssetIndex, List.of(
                 Asset.builder().id("asset-1").revisionKey("LATEST").domainId(VALID_DOMAIN_ID).build(),
                 Asset.builder().id("asset-1").revisionKey("REV#1").domainId(VALID_DOMAIN_ID).build()));
@@ -259,6 +268,7 @@ class DeleteDomainTest {
         verify(mockSubTargetTable, times(1)).deleteItem(any(Key.class));
         verify(mockDataSourceRunTable, times(1)).deleteItem(any(Key.class));
         verify(mockDataSourceTable, times(1)).deleteItem(any(Key.class));
+        verify(mockDataProductTable, times(1)).deleteItem(any(Key.class));
         verify(mockAssetTable, times(2)).deleteItem(any(Key.class));
         verify(mockGlossaryTermTable, times(1)).deleteItem(any(Key.class));
         verify(mockGlossaryTable, times(1)).deleteItem(any(Key.class));

@@ -6,6 +6,7 @@ import com.example.constant.Constants;
 import com.example.dto.ListingResponse;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.DataProduct;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -19,10 +20,19 @@ import java.util.Map;
 public class GetListing implements RouteHandler {
 
     private final DynamoDbTable<Asset> assetTable;
+    private final DynamoDbTable<DataProduct> dataProductTable;
     private final ObjectMapper mapper;
 
     public GetListing(DynamoDbTable<Asset> assetTable, ObjectMapper mapper) {
+        this(assetTable, null, mapper);
+    }
+
+    public GetListing(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
+        this.dataProductTable = dataProductTable;
         this.mapper = mapper;
     }
 
@@ -69,15 +79,38 @@ public class GetListing implements RouteHandler {
                 }
             }
 
-            if (asset == null || !domainIdentifier.equals(asset.getDomainId()) || asset.getListing() == null) {
-                return ResponseUtils.notFoundError("Listing not found in this domain.", mapper);
-            }
-            if (requestedRevision != null && !requestedRevision.isBlank()
-                    && !requestedRevision.equals(asset.getListing().getListingRevision())) {
-                return ResponseUtils.notFoundError("Listing revision not found.", mapper);
+            if (asset != null && domainIdentifier.equals(asset.getDomainId()) && asset.getListing() != null) {
+                if (requestedRevision != null && !requestedRevision.isBlank()
+                        && !requestedRevision.equals(asset.getListing().getListingRevision())) {
+                    return ResponseUtils.notFoundError("Listing revision not found.", mapper);
+                }
+                return ResponseUtils.json(200, ListingResponse.fromAsset(asset), mapper);
             }
 
-            return ResponseUtils.json(200, ListingResponse.fromAsset(asset), mapper);
+            if (dataProductTable != null) {
+                var dpIndex = dataProductTable.index(Constants.GSI_BY_LISTING_ID);
+                if (dpIndex != null) {
+                    var dpPages = dpIndex.query(queryReq);
+                    if (dpPages != null) {
+                        var dpIter = dpPages.iterator();
+                        if (dpIter.hasNext()) {
+                            List<DataProduct> dpItems = dpIter.next().items();
+                            if (!dpItems.isEmpty()) {
+                                DataProduct dp = dpItems.get(0);
+                                if (domainIdentifier.equals(dp.getDomainId()) && dp.getListing() != null) {
+                                    if (requestedRevision != null && !requestedRevision.isBlank()
+                                            && !requestedRevision.equals(dp.getListing().getListingRevision())) {
+                                        return ResponseUtils.notFoundError("Listing revision not found.", mapper);
+                                    }
+                                    return ResponseUtils.json(200, ListingResponse.fromDataProduct(dp), mapper);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            return ResponseUtils.notFoundError("Listing not found in this domain.", mapper);
         } catch (Exception e) {
             return ResponseUtils.internalError("Error retrieving listing: " + e.getMessage(), mapper);
         }

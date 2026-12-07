@@ -6,6 +6,7 @@ import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
 import com.example.model.AssetType;
+import com.example.model.DataProduct;
 import com.example.model.DataSource;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
@@ -44,6 +45,7 @@ public class DeleteProject implements RouteHandler {
     private final DynamoDbTable<FormType> formTypeTable;
     private final DynamoDbTable<AssetType> assetTypeTable;
     private final DynamoDbTable<Glossary> glossaryTable;
+    private final DynamoDbTable<DataProduct> dataProductTable;
     private final ObjectMapper mapper;
 
     public DeleteProject(
@@ -57,7 +59,7 @@ public class DeleteProject implements RouteHandler {
             DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
             ObjectMapper mapper) {
         this(projectTable, environmentTable, envProfileTable, assetTable, dataSourceTable,
-                subscriptionTargetTable, subscriptionTable, subscriptionRequestTable, null, null, null, null, null, mapper);
+                subscriptionTargetTable, subscriptionTable, subscriptionRequestTable, null, null, null, null, null, null, mapper);
     }
 
     public DeleteProject(
@@ -74,7 +76,7 @@ public class DeleteProject implements RouteHandler {
             ObjectMapper mapper) {
         this(projectTable, environmentTable, envProfileTable, assetTable, dataSourceTable,
                 subscriptionTargetTable, subscriptionTable, subscriptionRequestTable,
-                membershipTable, userProfileTable, null, null, null, mapper);
+                membershipTable, userProfileTable, null, null, null, null, mapper);
     }
 
     public DeleteProject(
@@ -92,6 +94,27 @@ public class DeleteProject implements RouteHandler {
             DynamoDbTable<AssetType> assetTypeTable,
             DynamoDbTable<Glossary> glossaryTable,
             ObjectMapper mapper) {
+        this(projectTable, environmentTable, envProfileTable, assetTable, dataSourceTable,
+                subscriptionTargetTable, subscriptionTable, subscriptionRequestTable,
+                membershipTable, userProfileTable, formTypeTable, assetTypeTable, glossaryTable, null, mapper);
+    }
+
+    public DeleteProject(
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<FormType> formTypeTable,
+            DynamoDbTable<AssetType> assetTypeTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            ObjectMapper mapper) {
         this.projectTable = projectTable;
         this.environmentTable = environmentTable;
         this.envProfileTable = envProfileTable;
@@ -105,6 +128,7 @@ public class DeleteProject implements RouteHandler {
         this.formTypeTable = formTypeTable;
         this.assetTypeTable = assetTypeTable;
         this.glossaryTable = glossaryTable;
+        this.dataProductTable = dataProductTable;
         this.mapper = mapper;
     }
 
@@ -235,6 +259,14 @@ public class DeleteProject implements RouteHandler {
                     if (ftPages.hasNext() && !ftPages.next().items().isEmpty()) {
                         return ResponseUtils.conflictError(
                                 "Project cannot be deleted while custom form types still exist. Delete form types first or pass skipDeletionCheck=true.",
+                                mapper);
+                    }
+                }
+                if (dataProductTable != null) {
+                    var dpPages = dataProductTable.index(Constants.GSI_BY_PROJECT).query(assetsByProject).iterator();
+                    if (dpPages.hasNext() && !dpPages.next().items().isEmpty()) {
+                        return ResponseUtils.conflictError(
+                                "Project cannot be deleted while data products still exist. Delete data products first or pass skipDeletionCheck=true.",
                                 mapper);
                     }
                 }

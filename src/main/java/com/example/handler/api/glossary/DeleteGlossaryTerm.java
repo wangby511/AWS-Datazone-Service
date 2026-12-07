@@ -5,6 +5,8 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.DataProduct;
+import com.example.model.DataProduct.DataProductItem;
 import com.example.model.Glossary;
 import com.example.model.GlossaryTerm;
 import com.example.model.GlossaryTerm.TermRelations;
@@ -28,6 +30,7 @@ public class DeleteGlossaryTerm implements RouteHandler {
     private final DynamoDbTable<Glossary> glossaryTable;
     private final DynamoDbTable<Asset> assetTable;
     private final DynamoDbTable<Project> projectTable;
+    private final DynamoDbTable<DataProduct> dataProductTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
@@ -39,7 +42,7 @@ public class DeleteGlossaryTerm implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
-        this(glossaryTermTable, glossaryTable, assetTable, null, membershipTable, userProfileTable, mapper);
+        this(glossaryTermTable, glossaryTable, assetTable, null, null, membershipTable, userProfileTable, mapper);
     }
 
     public DeleteGlossaryTerm(
@@ -50,10 +53,23 @@ public class DeleteGlossaryTerm implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
+        this(glossaryTermTable, glossaryTable, assetTable, projectTable, null, membershipTable, userProfileTable, mapper);
+    }
+
+    public DeleteGlossaryTerm(
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.glossaryTermTable = glossaryTermTable;
         this.glossaryTable = glossaryTable;
         this.assetTable = assetTable;
         this.projectTable = projectTable;
+        this.dataProductTable = dataProductTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
         this.mapper = mapper;
@@ -120,6 +136,13 @@ public class DeleteGlossaryTerm implements RouteHandler {
                                 + "' because other glossary terms still reference it via termRelations.", mapper);
             }
 
+            // AWS DataZone invariant 5: cannot delete term still associated with DataProducts
+            if (dataProductTable != null && isReferencedByAnyDataProduct(domainIdentifier, identifier)) {
+                return ResponseUtils.conflictError(
+                        "Cannot delete glossary term '" + identifier
+                                + "' because it is still associated with one or more DataProducts.", mapper);
+            }
+
             glossaryTermTable.deleteItem(Key.builder().partitionValue(identifier).build());
             return ResponseUtils.empty(204);
         } catch (Exception e) {
@@ -182,6 +205,38 @@ public class DeleteGlossaryTerm implements RouteHandler {
                 if ((rel.getIsA() != null && rel.getIsA().contains(termId))
                         || (rel.getClassifies() != null && rel.getClassifies().contains(termId))) {
                     return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isReferencedByAnyDataProduct(String domainId, String termId) {
+        QueryEnhancedRequest req = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder()
+                        .partitionValue(domainId)
+                        .sortValue(Constants.ASSET_REVISION_LATEST)
+                        .build()))
+                .build();
+        var idx = dataProductTable.index(Constants.GSI_BY_DOMAIN);
+        if (idx == null) {
+            return false;
+        }
+        var pages = idx.query(req);
+        if (pages == null) {
+            return false;
+        }
+        for (var page : pages) {
+            for (DataProduct dp : page.items()) {
+                if (dp.getGlossaryTerms() != null && dp.getGlossaryTerms().contains(termId)) {
+                    return true;
+                }
+                if (dp.getItems() != null) {
+                    for (DataProductItem item : dp.getItems()) {
+                        if (item.getGlossaryTerms() != null && item.getGlossaryTerms().contains(termId)) {
+                            return true;
+                        }
+                    }
                 }
             }
         }

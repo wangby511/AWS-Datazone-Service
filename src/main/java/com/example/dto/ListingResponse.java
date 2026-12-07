@@ -1,6 +1,8 @@
 package com.example.dto;
 
 import com.example.model.Asset;
+import com.example.model.DataProduct;
+import com.example.model.DataProduct.DataProductItem;
 import com.example.model.FormOutput;
 import com.example.model.StatusEnums.ListingStatus;
 import lombok.AllArgsConstructor;
@@ -32,6 +34,21 @@ public class ListingResponse {
     @AllArgsConstructor
     public static class ListingItem {
         private AssetListing assetListing;
+        private DataProductListing dataProductListing;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class DataProductListing {
+        private String dataProductId;
+        private String dataProductRevision;
+        private String owningProjectId;
+        private List<DataProductItem> items;
+        private List<FormOutput> forms;
+        private List<String> glossaryTerms;
+        private String createdAt;
     }
 
     @Data
@@ -74,6 +91,35 @@ public class ListingResponse {
                 .createdAt(asset.getCreatedAt())
                 .createdBy(asset.getCreatedBy())
                 .updatedAt(asset.getCreatedAt())
+                .build();
+    }
+
+    public static ListingResponse fromDataProduct(DataProduct dp) {
+        String listingId = dp.getListing() != null ? dp.getListing().getListingId() : dp.getListingId();
+        String listingRev = dp.getListing() != null ? dp.getListing().getListingRevision() : "1";
+        ListingStatus status = dp.getListing() != null ? dp.getListing().getListingStatus() : null;
+
+        return ListingResponse.builder()
+                .id(listingId)
+                .listingRevision(listingRev)
+                .domainId(dp.getDomainId())
+                .name(dp.getName())
+                .description(dp.getDescription())
+                .status(status)
+                .item(ListingItem.builder()
+                        .dataProductListing(DataProductListing.builder()
+                                .dataProductId(dp.getId())
+                                .dataProductRevision(dp.getRevision())
+                                .owningProjectId(dp.getOwningProjectId())
+                                .items(dp.getItems())
+                                .forms(dp.getFormsOutput())
+                                .glossaryTerms(dp.getGlossaryTerms())
+                                .createdAt(dp.getCreatedAt())
+                                .build())
+                        .build())
+                .createdAt(dp.getCreatedAt())
+                .createdBy(dp.getCreatedBy())
+                .updatedAt(dp.getCreatedAt())
                 .build();
     }
 }

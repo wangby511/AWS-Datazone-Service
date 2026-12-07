@@ -5,6 +5,8 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.DataProduct;
+import com.example.model.DataProduct.DataProductItem;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.ListingStatus;
 import com.example.model.StatusEnums.SubscriptionStatus;
@@ -26,13 +28,14 @@ public class DeleteAsset implements RouteHandler {
     private final DynamoDbTable<Subscription> subscriptionTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
+    private final DynamoDbTable<DataProduct> dataProductTable;
     private final ObjectMapper mapper;
 
     public DeleteAsset(
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<Subscription> subscriptionTable,
             ObjectMapper mapper) {
-        this(assetTable, subscriptionTable, null, null, mapper);
+        this(assetTable, subscriptionTable, null, null, null, mapper);
     }
 
     public DeleteAsset(
@@ -41,10 +44,21 @@ public class DeleteAsset implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
+        this(assetTable, subscriptionTable, membershipTable, userProfileTable, null, mapper);
+    }
+
+    public DeleteAsset(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.subscriptionTable = subscriptionTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
+        this.dataProductTable = dataProductTable;
         this.mapper = mapper;
     }
 
@@ -100,6 +114,13 @@ public class DeleteAsset implements RouteHandler {
                         mapper);
             }
 
+            // Cannot delete an asset that is currently packaged inside any DataProduct
+            if (dataProductTable != null && isIncludedInAnyDataProduct(domainIdentifier, identifier)) {
+                return ResponseUtils.conflictError(
+                        "Asset cannot be deleted while it is included in one or more DataProducts. Remove it from DataProducts first.",
+                        mapper);
+            }
+
             // Delete LATEST and all immutable REV#* records for this asset ID
             QueryEnhancedRequest allRevisions = QueryEnhancedRequest.builder()
                     .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(identifier).build()))
@@ -128,6 +149,35 @@ public class DeleteAsset implements RouteHandler {
             for (Subscription sub : page.items()) {
                 if (sub.getStatus() == SubscriptionStatus.APPROVED) {
                     return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isIncludedInAnyDataProduct(String domainId, String assetId) {
+        QueryEnhancedRequest req = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder()
+                        .partitionValue(domainId)
+                        .sortValue(Constants.ASSET_REVISION_LATEST)
+                        .build()))
+                .build();
+        var idx = dataProductTable.index(Constants.GSI_BY_DOMAIN);
+        if (idx == null) {
+            return false;
+        }
+        var pages = idx.query(req);
+        if (pages == null) {
+            return false;
+        }
+        for (var page : pages) {
+            for (DataProduct dp : page.items()) {
+                if (dp.getItems() != null) {
+                    for (DataProductItem item : dp.getItems()) {
+                        if (assetId.equals(item.getIdentifier())) {
+                            return true;
+                        }
+                    }
                 }
             }
         }

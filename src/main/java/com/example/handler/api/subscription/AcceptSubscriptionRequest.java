@@ -6,6 +6,8 @@ import com.example.constant.Constants;
 import com.example.dto.DecisionCommentRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.DataProduct;
+import com.example.model.DataProduct.DataProductItem;
 import com.example.model.Domain;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
@@ -53,6 +55,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
     private final DynamoDbTable<Project> projectTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
+    private final DynamoDbTable<DataProduct> dataProductTable;
     private final ObjectMapper mapper;
 
     public AcceptSubscriptionRequest(
@@ -65,7 +68,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
         this(requestTable, subscriptionTable, targetTable, grantTable, assetTable,
-                domainTable, projectTable, null, null, mapper);
+                domainTable, projectTable, null, null, null, mapper);
     }
 
     public AcceptSubscriptionRequest(
@@ -79,6 +82,22 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
+        this(requestTable, subscriptionTable, targetTable, grantTable, assetTable,
+                domainTable, projectTable, membershipTable, userProfileTable, null, mapper);
+    }
+
+    public AcceptSubscriptionRequest(
+            DynamoDbTable<SubscriptionRequest> requestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionTarget> targetTable,
+            DynamoDbTable<SubscriptionGrant> grantTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            ObjectMapper mapper) {
         this.requestTable = requestTable;
         this.subscriptionTable = subscriptionTable;
         this.targetTable = targetTable;
@@ -88,6 +107,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
         this.projectTable = projectTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
+        this.dataProductTable = dataProductTable;
         this.mapper = mapper;
     }
 
@@ -151,13 +171,41 @@ public class AcceptSubscriptionRequest implements RouteHandler {
                 return ResponseUtils.conflictError("Consumer project is no longer ACTIVE.", mapper);
             }
 
-            // Re-validate target listing is still ACTIVE
+            // Re-validate target listing (Asset or DataProduct) is still ACTIVE
             SubscribedListing subscribedListing = subReq.getSubscribedListings().get(0);
             Asset listedAsset = findAssetByListingId(subscribedListing.getId());
-            if (listedAsset == null
-                    || listedAsset.getListing() == null
-                    || listedAsset.getListing().getListingStatus() != ListingStatus.ACTIVE) {
-                return ResponseUtils.conflictError("Subscribed listing is no longer ACTIVE.", mapper);
+            List<Asset> grantableAssets = new java.util.ArrayList<>();
+            if (listedAsset != null
+                    && listedAsset.getListing() != null
+                    && listedAsset.getListing().getListingStatus() == ListingStatus.ACTIVE) {
+                grantableAssets.add(listedAsset);
+            } else {
+                DataProduct listedProduct = findDataProductByListingId(subscribedListing.getId());
+                if (listedProduct == null
+                        || listedProduct.getListing() == null
+                        || listedProduct.getListing().getListingStatus() != ListingStatus.ACTIVE) {
+                    return ResponseUtils.conflictError("Subscribed listing is no longer ACTIVE.", mapper);
+                }
+                if (listedProduct.getItems() != null) {
+                    for (DataProductItem dpi : listedProduct.getItems()) {
+                        Asset itemAsset = null;
+                        if (dpi.getRevision() != null && !dpi.getRevision().isBlank()) {
+                            itemAsset = assetTable.getItem(Key.builder()
+                                    .partitionValue(dpi.getIdentifier())
+                                    .sortValue(IdUtils.buildAssetRevisionKey(dpi.getRevision()))
+                                    .build());
+                        }
+                        if (itemAsset == null) {
+                            itemAsset = assetTable.getItem(Key.builder()
+                                    .partitionValue(dpi.getIdentifier())
+                                    .sortValue(Constants.ASSET_REVISION_LATEST)
+                                    .build());
+                        }
+                        if (itemAsset != null) {
+                            grantableAssets.add(itemAsset);
+                        }
+                    }
+                }
             }
 
             // Re-validate no duplicate APPROVED subscription exists for (consumerProject, listing)
@@ -192,7 +240,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
 
             // Auto-create SubscriptionGrants for consumer project's AUTOMATIC SubscriptionTargets whose applicableAssetTypes match
             autoCreateGrants(domainIdentifier, subscriptionId, subReq.getRequesterProjectId(),
-                    subscribedListing, listedAsset, now);
+                    subscribedListing, grantableAssets, now);
 
             String caller = CallerContextUtils.resolveCallerId(request);
             // Transition SubscriptionRequest to ACCEPTED and link the created Subscription
@@ -216,23 +264,29 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             String subscriptionId,
             String consumerProjectId,
             SubscribedListing subscribedListing,
-            Asset listedAsset,
+            List<Asset> grantableAssets,
             String now) {
         QueryEnhancedRequest byProject = QueryEnhancedRequest.builder()
                 .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(consumerProjectId).build()))
                 .build();
         for (var page : targetTable.index(Constants.GSI_BY_PROJECT).query(byProject)) {
             for (SubscriptionTarget target : page.items()) {
-                if (domainId.equals(target.getDomainId())
-                        && target.getSubscriptionGrantCreationMode() == SubscriptionGrantCreationMode.AUTOMATIC
-                        && CreateSubscriptionGrant.isAssetTypeApplicable(target, listedAsset.getTypeIdentifier())) {
-                    SubscribedAsset subscribedAsset = SubscribedAsset.builder()
-                            .assetId(listedAsset.getId())
-                            .assetRevision(listedAsset.getRevision())
-                            .status(SubscriptionGrantStatus.GRANTED)
-                            .grantedTimestamp(now)
-                            .build();
-
+                if (!domainId.equals(target.getDomainId())
+                        || target.getSubscriptionGrantCreationMode() != SubscriptionGrantCreationMode.AUTOMATIC) {
+                    continue;
+                }
+                List<SubscribedAsset> matchedAssets = new java.util.ArrayList<>();
+                for (Asset asset : grantableAssets) {
+                    if (CreateSubscriptionGrant.isAssetTypeApplicable(target, asset.getTypeIdentifier())) {
+                        matchedAssets.add(SubscribedAsset.builder()
+                                .assetId(asset.getId())
+                                .assetRevision(asset.getRevision())
+                                .status(SubscriptionGrantStatus.GRANTED)
+                                .grantedTimestamp(now)
+                                .build());
+                    }
+                }
+                if (!matchedAssets.isEmpty()) {
                     SubscriptionGrant grant = SubscriptionGrant.builder()
                             .id(IdUtils.generateSubscriptionGrantId())
                             .domainId(domainId)
@@ -247,7 +301,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
                                             .revision(subscribedListing.getRevision())
                                             .build())
                                     .build())
-                            .assets(List.of(subscribedAsset))
+                            .assets(matchedAssets)
                             .createdAt(now)
                             .createdBy("SYSTEM")
                             .updatedAt(now)
@@ -258,6 +312,35 @@ public class AcceptSubscriptionRequest implements RouteHandler {
                 }
             }
         }
+    }
+
+    private DataProduct findDataProductByListingId(String listingId) {
+        if (dataProductTable == null) {
+            return null;
+        }
+        QueryEnhancedRequest queryReq = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder()
+                        .partitionValue(listingId)
+                        .sortValue(Constants.ASSET_REVISION_LATEST)
+                        .build()))
+                .limit(1)
+                .build();
+        var idx = dataProductTable.index(Constants.GSI_BY_LISTING_ID);
+        if (idx == null) {
+            return null;
+        }
+        var pages = idx.query(queryReq);
+        if (pages == null) {
+            return null;
+        }
+        var iter = pages.iterator();
+        if (iter.hasNext()) {
+            List<DataProduct> items = iter.next().items();
+            if (!items.isEmpty()) {
+                return items.get(0);
+            }
+        }
+        return null;
     }
 
     private boolean hasApprovedSubscription(String listingId, String consumerProjectId) {

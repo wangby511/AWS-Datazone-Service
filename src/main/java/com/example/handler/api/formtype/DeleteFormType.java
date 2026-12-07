@@ -7,6 +7,7 @@ import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
 import com.example.model.AssetType;
 import com.example.model.AssetType.FormEntryOutput;
+import com.example.model.DataProduct;
 import com.example.model.FormOutput;
 import com.example.model.FormType;
 import com.example.model.ProjectMembership;
@@ -29,6 +30,7 @@ public class DeleteFormType implements RouteHandler {
     private final DynamoDbTable<FormType> formTypeTable;
     private final DynamoDbTable<AssetType> assetTypeTable;
     private final DynamoDbTable<Asset> assetTable;
+    private final DynamoDbTable<DataProduct> dataProductTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
@@ -40,9 +42,21 @@ public class DeleteFormType implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
+        this(formTypeTable, assetTypeTable, assetTable, null, membershipTable, userProfileTable, mapper);
+    }
+
+    public DeleteFormType(
+            DynamoDbTable<FormType> formTypeTable,
+            DynamoDbTable<AssetType> assetTypeTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.formTypeTable = formTypeTable;
         this.assetTypeTable = assetTypeTable;
         this.assetTable = assetTable;
+        this.dataProductTable = dataProductTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
         this.mapper = mapper;
@@ -96,6 +110,13 @@ public class DeleteFormType implements RouteHandler {
                                 + "' because it is still used by one or more Assets.", mapper);
             }
 
+            // Guard 3: cannot delete FormType currently attached to any DataProduct
+            if (dataProductTable != null && isReferencedByDataProduct(domainIdentifier, latest.getName())) {
+                return ResponseUtils.conflictError(
+                        "Cannot delete FormType '" + latest.getName()
+                                + "' because it is still used by one or more DataProducts.", mapper);
+            }
+
             // Delete all revisions + LATEST
             QueryEnhancedRequest allRevs = QueryEnhancedRequest.builder()
                     .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(typeKey).build()))
@@ -147,6 +168,35 @@ public class DeleteFormType implements RouteHandler {
             for (Asset asset : page.items()) {
                 if (asset.getFormsOutput() != null) {
                     for (FormOutput form : asset.getFormsOutput()) {
+                        if (formTypeName.equals(form.getTypeName())) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isReferencedByDataProduct(String domainId, String formTypeName) {
+        QueryEnhancedRequest req = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder()
+                        .partitionValue(domainId)
+                        .sortValue(Constants.ASSET_REVISION_LATEST)
+                        .build()))
+                .build();
+        var idx = dataProductTable.index(Constants.GSI_BY_DOMAIN);
+        if (idx == null) {
+            return false;
+        }
+        var pages = idx.query(req);
+        if (pages == null) {
+            return false;
+        }
+        for (var page : pages) {
+            for (DataProduct dp : page.items()) {
+                if (dp.getFormsOutput() != null) {
+                    for (FormOutput form : dp.getFormsOutput()) {
                         if (formTypeName.equals(form.getTypeName())) {
                             return true;
                         }

@@ -64,6 +64,8 @@ public class Constants {
     public static final int GLOSSARY_ID_LENGTH = 36;
     public static final String GLOSSARY_TERM_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int GLOSSARY_TERM_ID_LENGTH = 36;
+    public static final String DATA_PRODUCT_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
+    public static final int DATA_PRODUCT_ID_LENGTH = 36;
     public static final String TYPE_NAME_REGEX = "^[a-zA-Z][a-zA-Z0-9._-]{0,127}$";
     public static final String POSITIVE_INTEGER_REGEX = "^[1-9]\\d*$";
 

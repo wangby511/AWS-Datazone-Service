@@ -6,6 +6,8 @@ import com.example.constant.Constants;
 import com.example.dto.CreateSubscriptionRequestInput;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
+import com.example.model.DataProduct;
+import com.example.model.DataProduct.DataProductItem;
 import com.example.model.Domain;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
@@ -17,6 +19,7 @@ import com.example.model.StatusEnums.SubscriptionStatus;
 import com.example.model.SubscribedListing;
 import com.example.model.SubscribedListing.SubscribedAssetListing;
 import com.example.model.SubscribedListing.SubscribedListingItem;
+import com.example.model.SubscribedListing.SubscribedProductListing;
 import com.example.model.SubscribedPrincipal;
 import com.example.model.SubscribedPrincipal.SubscribedProject;
 import com.example.model.Subscription;
@@ -46,6 +49,7 @@ public class CreateSubscriptionRequest implements RouteHandler {
     private final DynamoDbTable<Project> projectTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
+    private final DynamoDbTable<DataProduct> dataProductTable;
     private final ObjectMapper mapper;
 
     public CreateSubscriptionRequest(
@@ -55,7 +59,7 @@ public class CreateSubscriptionRequest implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
-        this(requestTable, subscriptionTable, assetTable, domainTable, projectTable, null, null, mapper);
+        this(requestTable, subscriptionTable, assetTable, domainTable, projectTable, null, null, null, mapper);
     }
 
     public CreateSubscriptionRequest(
@@ -67,6 +71,20 @@ public class CreateSubscriptionRequest implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
+        this(requestTable, subscriptionTable, assetTable, domainTable, projectTable,
+                membershipTable, userProfileTable, null, mapper);
+    }
+
+    public CreateSubscriptionRequest(
+            DynamoDbTable<SubscriptionRequest> requestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            ObjectMapper mapper) {
         this.requestTable = requestTable;
         this.subscriptionTable = subscriptionTable;
         this.assetTable = assetTable;
@@ -74,6 +92,7 @@ public class CreateSubscriptionRequest implements RouteHandler {
         this.projectTable = projectTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
+        this.dataProductTable = dataProductTable;
         this.mapper = mapper;
     }
 
@@ -151,18 +170,31 @@ public class CreateSubscriptionRequest implements RouteHandler {
                 return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
-            // Cross-resource check 3: Target Listing exists in Domain & is ACTIVE
+            // Cross-resource check 3: Target Listing (Asset or DataProduct) exists in Domain & is ACTIVE
             Asset listedAsset = findAssetByListingId(listingId);
+            DataProduct listedProduct = null;
             if (listedAsset == null || !domainIdentifier.equals(listedAsset.getDomainId()) || listedAsset.getListing() == null) {
-                return ResponseUtils.notFoundError("Listing not found in this domain.", mapper);
-            }
-            if (listedAsset.getListing().getListingStatus() != ListingStatus.ACTIVE) {
-                return ResponseUtils.conflictError(
-                        "Cannot subscribe to listing in status " + listedAsset.getListing().getListingStatus() + ".", mapper);
+                listedAsset = null;
+                listedProduct = findDataProductByListingId(listingId);
+                if (listedProduct == null || !domainIdentifier.equals(listedProduct.getDomainId()) || listedProduct.getListing() == null) {
+                    return ResponseUtils.notFoundError("Listing not found in this domain.", mapper);
+                }
             }
 
+            ListingStatus listingStatus = (listedAsset != null)
+                    ? listedAsset.getListing().getListingStatus()
+                    : listedProduct.getListing().getListingStatus();
+            if (listingStatus != ListingStatus.ACTIVE) {
+                return ResponseUtils.conflictError(
+                        "Cannot subscribe to listing in status " + listingStatus + ".", mapper);
+            }
+
+            String ownerProjectId = (listedAsset != null)
+                    ? listedAsset.getOwningProjectId()
+                    : listedProduct.getOwningProjectId();
+
             // Cross-resource check 4: Prevent self-subscription (consumer project cannot subscribe to its own listing)
-            if (consumerProjectId.equals(listedAsset.getOwningProjectId())) {
+            if (consumerProjectId.equals(ownerProjectId)) {
                 return ResponseUtils.conflictError(
                         "A project cannot subscribe to its own listing.", mapper);
             }
@@ -179,24 +211,70 @@ public class CreateSubscriptionRequest implements RouteHandler {
                         "Consumer project already has an APPROVED subscription for this listing.", mapper);
             }
 
-            Project producerProject = projectTable.getItem(Key.builder().partitionValue(listedAsset.getOwningProjectId()).build());
+            Project producerProject = projectTable.getItem(Key.builder().partitionValue(ownerProjectId).build());
             String producerProjectName = (producerProject != null) ? producerProject.getName() : null;
 
-            SubscribedListing subscribedListing = SubscribedListing.builder()
-                    .id(listingId)
-                    .revision(listedAsset.getListing().getListingRevision())
-                    .name(listedAsset.getName())
-                    .description(listedAsset.getDescription())
-                    .ownerProjectId(listedAsset.getOwningProjectId())
-                    .ownerProjectName(producerProjectName)
-                    .item(SubscribedListingItem.builder()
-                            .assetListing(SubscribedAssetListing.builder()
-                                    .entityId(listedAsset.getId())
-                                    .entityRevision(listedAsset.getRevision())
-                                    .entityType(listedAsset.getTypeIdentifier())
-                                    .build())
-                            .build())
-                    .build();
+            SubscribedListing subscribedListing;
+            if (listedAsset != null) {
+                subscribedListing = SubscribedListing.builder()
+                        .id(listingId)
+                        .revision(listedAsset.getListing().getListingRevision())
+                        .name(listedAsset.getName())
+                        .description(listedAsset.getDescription())
+                        .ownerProjectId(ownerProjectId)
+                        .ownerProjectName(producerProjectName)
+                        .item(SubscribedListingItem.builder()
+                                .assetListing(SubscribedAssetListing.builder()
+                                        .entityId(listedAsset.getId())
+                                        .entityRevision(listedAsset.getRevision())
+                                        .entityType(listedAsset.getTypeIdentifier())
+                                        .build())
+                                .build())
+                        .build();
+            } else {
+                List<SubscribedAssetListing> packagedAssets = new java.util.ArrayList<>();
+                if (listedProduct.getItems() != null) {
+                    for (DataProductItem dpi : listedProduct.getItems()) {
+                        Asset itemAsset = null;
+                        if (dpi.getRevision() != null && !dpi.getRevision().isBlank()) {
+                            itemAsset = assetTable.getItem(Key.builder()
+                                    .partitionValue(dpi.getIdentifier())
+                                    .sortValue(IdUtils.buildAssetRevisionKey(dpi.getRevision()))
+                                    .build());
+                        }
+                        if (itemAsset == null) {
+                            itemAsset = assetTable.getItem(Key.builder()
+                                    .partitionValue(dpi.getIdentifier())
+                                    .sortValue(Constants.ASSET_REVISION_LATEST)
+                                    .build());
+                        }
+                        packagedAssets.add(SubscribedAssetListing.builder()
+                                .entityId(dpi.getIdentifier())
+                                .entityRevision(dpi.getRevision() != null ? dpi.getRevision()
+                                        : (itemAsset != null ? itemAsset.getRevision() : null))
+                                .entityType(itemAsset != null ? itemAsset.getTypeIdentifier() : null)
+                                .build());
+                    }
+                }
+                subscribedListing = SubscribedListing.builder()
+                        .id(listingId)
+                        .revision(listedProduct.getListing().getListingRevision())
+                        .name(listedProduct.getName())
+                        .description(listedProduct.getDescription())
+                        .ownerProjectId(ownerProjectId)
+                        .ownerProjectName(producerProjectName)
+                        .item(SubscribedListingItem.builder()
+                                .productListing(SubscribedProductListing.builder()
+                                        .entityId(listedProduct.getId())
+                                        .entityRevision(listedProduct.getRevision())
+                                        .name(listedProduct.getName())
+                                        .description(listedProduct.getDescription())
+                                        .glossaryTerms(listedProduct.getGlossaryTerms())
+                                        .assetListings(packagedAssets)
+                                        .build())
+                                .build())
+                        .build();
+            }
 
             SubscribedPrincipal subscribedPrincipal = SubscribedPrincipal.builder()
                     .project(SubscribedProject.builder()
@@ -210,7 +288,7 @@ public class CreateSubscriptionRequest implements RouteHandler {
             SubscriptionRequest subRequest = SubscriptionRequest.builder()
                     .id(IdUtils.generateSubscriptionRequestId())
                     .domainId(domainIdentifier)
-                    .approverProjectId(listedAsset.getOwningProjectId())
+                    .approverProjectId(ownerProjectId)
                     .requesterProjectId(consumerProjectId)
                     .primaryListingId(listingId)
                     .status(SubscriptionRequestStatus.PENDING)
@@ -241,6 +319,35 @@ public class CreateSubscriptionRequest implements RouteHandler {
         var iter = assetTable.index(Constants.GSI_BY_LISTING_ID).query(queryReq).iterator();
         if (iter.hasNext()) {
             List<Asset> items = iter.next().items();
+            if (!items.isEmpty()) {
+                return items.get(0);
+            }
+        }
+        return null;
+    }
+
+    private DataProduct findDataProductByListingId(String listingId) {
+        if (dataProductTable == null) {
+            return null;
+        }
+        QueryEnhancedRequest queryReq = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(Key.builder()
+                        .partitionValue(listingId)
+                        .sortValue(Constants.ASSET_REVISION_LATEST)
+                        .build()))
+                .limit(1)
+                .build();
+        var idx = dataProductTable.index(Constants.GSI_BY_LISTING_ID);
+        if (idx == null) {
+            return null;
+        }
+        var pages = idx.query(queryReq);
+        if (pages == null) {
+            return null;
+        }
+        var iter = pages.iterator();
+        if (iter.hasNext()) {
+            List<DataProduct> items = iter.next().items();
             if (!items.isEmpty()) {
                 return items.get(0);
             }

@@ -262,4 +262,20 @@ public class StatusEnums {
         FORM_TYPE,
         LINEAGE_NODE_TYPE
     }
+
+    /**
+     * DataProduct 生命周期状态（对齐 AWS DataZone DataProductStatus）。
+     */
+    public static enum DataProductStatus {
+        CREATED,
+        CREATING,
+        CREATE_FAILED
+    }
+
+    /**
+     * DataProduct 打包成员类型（对齐 AWS DataZone DataProductItemType）。
+     */
+    public static enum DataProductItemType {
+        ASSET
+    }
 }

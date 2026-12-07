@@ -8,6 +8,7 @@ import com.example.dto.CreateListingChangeSetResponse;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
 import com.example.model.AssetListingDetails;
+import com.example.model.DataProduct;
 import com.example.model.Domain;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.ChangeAction;
@@ -31,13 +32,14 @@ public class CreateListingChangeSet implements RouteHandler {
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
+    private final DynamoDbTable<DataProduct> dataProductTable;
     private final ObjectMapper mapper;
 
     public CreateListingChangeSet(
             DynamoDbTable<Asset> assetTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
-        this(assetTable, domainTable, null, null, mapper);
+        this(assetTable, domainTable, null, null, null, mapper);
     }
 
     public CreateListingChangeSet(
@@ -46,10 +48,21 @@ public class CreateListingChangeSet implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
+        this(assetTable, domainTable, membershipTable, userProfileTable, null, mapper);
+    }
+
+    public CreateListingChangeSet(
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            ObjectMapper mapper) {
         this.assetTable = assetTable;
         this.domainTable = domainTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
+        this.dataProductTable = dataProductTable;
         this.mapper = mapper;
     }
 
@@ -94,14 +107,13 @@ public class CreateListingChangeSet implements RouteHandler {
             } catch (IllegalArgumentException e) {
                 return ResponseUtils.validationError("Invalid entityType: must be ASSET or DATA_PRODUCT.", mapper);
             }
-            if (entityType != ChangeEntityType.ASSET) {
-                return ResponseUtils.validationError("Only entityType=ASSET is currently supported.", mapper);
-            }
-
             if (reqBody.getEntityIdentifier() == null || reqBody.getEntityIdentifier().isBlank()) {
                 return ResponseUtils.validationError("Missing entityIdentifier.", mapper);
             }
-            if (!reqBody.getEntityIdentifier().matches(Constants.ASSET_ID_REGEX)) {
+            String idRegex = (entityType == ChangeEntityType.DATA_PRODUCT)
+                    ? Constants.DATA_PRODUCT_ID_REGEX
+                    : Constants.ASSET_ID_REGEX;
+            if (!reqBody.getEntityIdentifier().matches(idRegex)) {
                 return ResponseUtils.validationError("Invalid entityIdentifier format.", mapper);
             }
             if (reqBody.getEntityRevision() != null && !reqBody.getEntityRevision().isBlank()
@@ -116,6 +128,10 @@ public class CreateListingChangeSet implements RouteHandler {
             if (domain.getStatus() != DomainStatus.AVAILABLE) {
                 return ResponseUtils.conflictError(
                         "Cannot modify listing when domain status is " + domain.getStatus() + ".", mapper);
+            }
+
+            if (entityType == ChangeEntityType.DATA_PRODUCT) {
+                return handleDataProductListing(request, domainIdentifier, reqBody, action);
             }
 
             Asset latest = assetTable.getItem(Key.builder()
@@ -184,5 +200,81 @@ public class CreateListingChangeSet implements RouteHandler {
         } catch (Exception e) {
             return ResponseUtils.internalError("Error processing listing change set: " + e.getMessage(), mapper);
         }
+    }
+
+    private APIGatewayProxyResponseEvent handleDataProductListing(
+            APIGatewayProxyRequestEvent request,
+            String domainIdentifier,
+            CreateListingChangeSetRequest reqBody,
+            ChangeAction action) {
+        if (dataProductTable == null) {
+            return ResponseUtils.validationError("DataProduct listing is not enabled.", mapper);
+        }
+        DataProduct latest = dataProductTable.getItem(Key.builder()
+                .partitionValue(reqBody.getEntityIdentifier())
+                .sortValue(Constants.ASSET_REVISION_LATEST)
+                .build());
+        if (latest == null || !domainIdentifier.equals(latest.getDomainId())) {
+            return ResponseUtils.notFoundError("Data product not found in this domain.", mapper);
+        }
+
+        String denied = AuthorizationUtils.checkProjectPermission(
+                request, domainIdentifier, latest.getOwningProjectId(),
+                AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+        if (denied != null) {
+            return ResponseUtils.accessDeniedError(denied, mapper);
+        }
+
+        DataProduct publishTarget = latest;
+        if (reqBody.getEntityRevision() != null && !reqBody.getEntityRevision().isBlank()) {
+            DataProduct targetRev = dataProductTable.getItem(Key.builder()
+                    .partitionValue(reqBody.getEntityIdentifier())
+                    .sortValue(IdUtils.buildAssetRevisionKey(reqBody.getEntityRevision()))
+                    .build());
+            if (targetRev == null || !domainIdentifier.equals(targetRev.getDomainId())) {
+                return ResponseUtils.notFoundError("Specified data product revision not found.", mapper);
+            }
+            publishTarget = targetRev;
+        }
+
+        AssetListingDetails existingListing = latest.getListing();
+        AssetListingDetails updatedListing;
+        if (action == ChangeAction.PUBLISH) {
+            if (publishTarget.getItems() == null || publishTarget.getItems().isEmpty()) {
+                return ResponseUtils.validationError(
+                        "Cannot publish an empty data product. Add at least one asset item first.", mapper);
+            }
+            String listingId = (existingListing != null && existingListing.getListingId() != null)
+                    ? existingListing.getListingId()
+                    : IdUtils.generateListingId();
+            String listingRevision = (existingListing != null && existingListing.getListingRevision() != null)
+                    ? String.valueOf(Integer.parseInt(existingListing.getListingRevision()) + 1)
+                    : "1";
+            updatedListing = AssetListingDetails.builder()
+                    .listingId(listingId)
+                    .listingRevision(listingRevision)
+                    .listingStatus(ListingStatus.ACTIVE)
+                    .build();
+        } else {
+            if (existingListing == null || existingListing.getListingStatus() != ListingStatus.ACTIVE) {
+                return ResponseUtils.conflictError("Data product does not have an active listing to unpublish.", mapper);
+            }
+            updatedListing = AssetListingDetails.builder()
+                    .listingId(existingListing.getListingId())
+                    .listingRevision(existingListing.getListingRevision())
+                    .listingStatus(ListingStatus.INACTIVE)
+                    .build();
+        }
+
+        latest.setListing(updatedListing);
+        latest.setListingId(updatedListing.getListingId());
+        dataProductTable.putItem(latest);
+
+        CreateListingChangeSetResponse resp = CreateListingChangeSetResponse.builder()
+                .listingId(updatedListing.getListingId())
+                .listingRevision(updatedListing.getListingRevision())
+                .status(updatedListing.getListingStatus())
+                .build();
+        return ResponseUtils.json(200, resp, mapper);
     }
 }
