@@ -22,8 +22,12 @@ public class Constants {
     public static final String GSI_BY_ASSET = "by-asset";
 
     public static final String CALLER_USER_HEADER = "x-datazone-user-id";
+    public static final String REQUEST_ID_HEADER = "x-amzn-RequestId";
+    public static final String ERROR_TYPE_HEADER = "x-amzn-ErrorType";
     public static final String DEFAULT_SYSTEM_CALLER = "SYSTEM";
     public static final int MAX_DOMAIN_UNIT_DEPTH = 5;
+    public static final int CLIENT_TOKEN_MAX_LENGTH = 128;
+    public static final long IDEMPOTENCY_TTL_SECONDS = 86_400L;
     public static final String MANAGED_TYPE_PREFIX = "amazon.datazone.";
 
     public static final String IAM_ROLE_ARN_REGEX = "^arn:aws[^:]*:iam::\\d{12}:(role|role/service-role)/[\\w+=,.@-]*$";

@@ -50,6 +50,7 @@ structure CreateDomainInput {
     serviceRole: String
     singleSignOn: Document
     tags: StringMap
+    clientToken: String
 }
 
 structure ListDomainsInput {
@@ -77,6 +78,7 @@ structure UpdateDomainInput {
     serviceRole: String
     singleSignOn: Document
     tags: StringMap
+    clientToken: String
 }
 
 structure DeleteDomainInput {

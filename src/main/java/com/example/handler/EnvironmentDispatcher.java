@@ -33,6 +33,7 @@ import com.example.model.EnvironmentProfile;
 import com.example.model.FormType;
 import com.example.model.Glossary;
 import com.example.model.GlossaryTerm;
+import com.example.model.IdempotencyRecord;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.Subscription;
@@ -40,6 +41,8 @@ import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionRequest;
 import com.example.model.SubscriptionTarget;
 import com.example.model.UserProfile;
+import com.example.utils.CallerContextUtils;
+import com.example.utils.IdempotencyManager;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -50,12 +53,14 @@ import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent> {
 
     private final RouteRouter router = new RouteRouter();
     private final ObjectMapper objectMapper;
+    private final IdempotencyManager idempotencyManager;
 
     public EnvironmentDispatcher() {
         DynamoDbClient ddb = DynamoDbClient.builder().build();
@@ -103,6 +108,13 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         DynamoDbTable<AssetFilter> assetFilterTable = enhancedClient.table(
                 System.getenv("ASSET_FILTER_TABLE_NAME"), TableSchema.fromBean(AssetFilter.class));
 
+        String idempotencyTableName = System.getenv("IDEMPOTENCY_TABLE_NAME");
+        DynamoDbTable<IdempotencyRecord> idempotencyTable = (idempotencyTableName != null && !idempotencyTableName.isBlank())
+                ? enhancedClient.table(idempotencyTableName, TableSchema.fromBean(IdempotencyRecord.class))
+                : null;
+
+        this.idempotencyManager = new IdempotencyManager(idempotencyTable);
+
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
                 subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
@@ -132,7 +144,38 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<DataProduct> dataProductTable,
             DynamoDbTable<AssetFilter> assetFilterTable,
             ObjectMapper objectMapper) {
+        this(domainTable, projTable, envProfileTable, environmentTable, assetTable,
+                dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
+                subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
+                domainUnitTable, formTypeTable, assetTypeTable, glossaryTable, glossaryTermTable,
+                dataProductTable, assetFilterTable, null, objectMapper);
+    }
+
+    public EnvironmentDispatcher(
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projTable,
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<DataSourceRun> dataSourceRunTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<ProjectMembership> projectMembershipTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
+            DynamoDbTable<FormType> formTypeTable,
+            DynamoDbTable<AssetType> assetTypeTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<AssetFilter> assetFilterTable,
+            DynamoDbTable<IdempotencyRecord> idempotencyTable,
+            ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+        this.idempotencyManager = new IdempotencyManager(idempotencyTable);
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
                 subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
@@ -431,44 +474,135 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
 
     @Override
     public APIGatewayProxyResponseEvent handleRequest(APIGatewayProxyRequestEvent request, Context context) {
-        if (request == null) {
-            return ResponseUtils.validationError("Request cannot be null.", objectMapper);
-        }
-        String resourcePath = request.getResource();
-        String httpMethod = request.getHttpMethod();
+        long startNanos = System.nanoTime();
+        String requestId = ResponseUtils.resolveRequestId(request, context);
+        String httpMethod = (request != null) ? request.getHttpMethod() : null;
+        String displayPath = (request != null) ? resolveEffectivePath(request) : null;
+        boolean idempotentReplay = false;
+        APIGatewayProxyResponseEvent response;
 
-        // 1. Exact resource template match (backward compatible with explicit API Gateway routes & existing unit tests)
-        Map<String, RouteHandler> exactMethods = router.getExactTemplateHandlers(resourcePath);
-        if (exactMethods != null) {
-            return dispatch(exactMethods, httpMethod, request);
-        }
+        try {
+            if (request == null) {
+                response = ResponseUtils.validationError("Request cannot be null.", objectMapper);
+            } else {
+                String resourcePath = request.getResource();
 
-        // 2. Dynamic path match for API Gateway {proxy+} integration (e.g. /v2/{proxy+})
-        String effectivePath = resolveEffectivePath(request);
-        RouteRouter.RouteMatch match = router.matchPath(effectivePath);
-        if (match != null) {
-            Map<String, String> mergedParams = new HashMap<>();
-            if (request.getPathParameters() != null) {
-                mergedParams.putAll(request.getPathParameters());
+                // 1. Exact resource template match (backward compatible with explicit API Gateway routes & existing unit tests)
+                Map<String, RouteHandler> exactMethods = router.getExactTemplateHandlers(resourcePath);
+                if (exactMethods != null) {
+                    String scopePath = (displayPath != null && !displayPath.isBlank()) ? displayPath : resourcePath;
+                    DispatchOutcome outcome = dispatch(exactMethods, httpMethod, scopePath, request);
+                    response = outcome.response();
+                    idempotentReplay = outcome.replay();
+                } else {
+                    // 2. Dynamic path match for API Gateway {proxy+} integration (e.g. /v2/{proxy+})
+                    RouteRouter.RouteMatch match = router.matchPath(displayPath);
+                    if (match != null) {
+                        Map<String, String> mergedParams = new HashMap<>();
+                        if (request.getPathParameters() != null) {
+                            mergedParams.putAll(request.getPathParameters());
+                        }
+                        mergedParams.putAll(match.getPathParameters());
+                        request.setPathParameters(mergedParams);
+                        DispatchOutcome outcome = dispatch(match.getMethodHandlers(), httpMethod, displayPath, request);
+                        response = outcome.response();
+                        idempotentReplay = outcome.replay();
+                    } else {
+                        String notFoundPath = (displayPath != null && !displayPath.isBlank()) ? displayPath : resourcePath;
+                        response = ResponseUtils.notFoundError("Resource Not Found: " + notFoundPath, objectMapper);
+                    }
+                }
             }
-            mergedParams.putAll(match.getPathParameters());
-            request.setPathParameters(mergedParams);
-            return dispatch(match.getMethodHandlers(), httpMethod, request);
+        } catch (Throwable t) {
+            response = ResponseUtils.internalError("Unhandled server error: " + t.getMessage(), objectMapper);
         }
 
-        String displayPath = (effectivePath != null && !effectivePath.isBlank()) ? effectivePath : resourcePath;
-        return ResponseUtils.notFoundError("Resource Not Found: " + displayPath, objectMapper);
+        ResponseUtils.withRequestId(response, requestId);
+        logAccessEvent(context, requestId, httpMethod, displayPath,
+                CallerContextUtils.resolveCallerId(request), response, idempotentReplay, startNanos);
+        return response;
     }
 
-    private APIGatewayProxyResponseEvent dispatch(
+    private record DispatchOutcome(APIGatewayProxyResponseEvent response, boolean replay) {}
+
+    private DispatchOutcome dispatch(
             Map<String, RouteHandler> methodMap,
             String httpMethod,
+            String normalizedPath,
             APIGatewayProxyRequestEvent request) {
         RouteHandler handler = (httpMethod != null) ? methodMap.get(httpMethod) : null;
-        if (handler != null) {
-            return handler.handle(request);
+        if (handler == null) {
+            return new DispatchOutcome(
+                    ResponseUtils.error(405, "MethodNotAllowedException", "Method Not Allowed: " + httpMethod, objectMapper),
+                    false);
         }
-        return ResponseUtils.error(405, "MethodNotAllowedException", "Method Not Allowed: " + httpMethod, objectMapper);
+
+        // Protocol-level clientToken idempotency interception for mutating requests (POST/PUT/PATCH)
+        Map<String, String> pathParams = request.getPathParameters();
+        String callerId = CallerContextUtils.resolveCallerId(request);
+        String scopePath = buildIdempotencyScopePath(normalizedPath, pathParams);
+        IdempotencyManager.ExtractionResult extraction = idempotencyManager.extractAndValidate(
+                callerId, httpMethod, scopePath, request.getBody(), objectMapper);
+        if (extraction.validationError() != null) {
+            return new DispatchOutcome(extraction.validationError(), false);
+        }
+        IdempotencyManager.TokenContext tokenCtx = extraction.context();
+        if (tokenCtx != null && idempotencyManager.isEnabled()) {
+            IdempotencyManager.LookupResult lookup = idempotencyManager.lookup(tokenCtx, objectMapper);
+            if (lookup != null) {
+                return new DispatchOutcome(lookup.response(), lookup.replay());
+            }
+        }
+
+        APIGatewayProxyResponseEvent response = handler.handle(request);
+        if (tokenCtx != null && idempotencyManager.isEnabled()) {
+            idempotencyManager.recordSuccess(tokenCtx, response);
+        }
+        return new DispatchOutcome(response, false);
+    }
+
+    private String buildIdempotencyScopePath(String normalizedPath, Map<String, String> pathParams) {
+        if (normalizedPath == null) {
+            return "";
+        }
+        // Substitute template labels when called via explicit API Gateway resource template without concrete path
+        if (normalizedPath.contains("{") && pathParams != null && !pathParams.isEmpty()) {
+            String resolved = normalizedPath;
+            for (Map.Entry<String, String> entry : pathParams.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    resolved = resolved.replace("{" + entry.getKey() + "}", entry.getValue());
+                }
+            }
+            return resolved;
+        }
+        return normalizedPath;
+    }
+
+    private void logAccessEvent(
+            Context context,
+            String requestId,
+            String httpMethod,
+            String path,
+            String callerId,
+            APIGatewayProxyResponseEvent response,
+            boolean idempotentReplay,
+            long startNanos) {
+        if (context == null || context.getLogger() == null) {
+            return;
+        }
+        try {
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("requestId", requestId);
+            event.put("httpMethod", httpMethod);
+            event.put("path", path);
+            event.put("caller", callerId);
+            event.put("statusCode", response != null ? response.getStatusCode() : null);
+            event.put("idempotentReplay", idempotentReplay);
+            event.put("durationMs", (System.nanoTime() - startNanos) / 1_000_000L);
+            context.getLogger().log(objectMapper.writeValueAsString(event) + "\n");
+        } catch (Exception ignored) {
+            // Never fail a request due to logging serialization
+        }
     }
 
     private String resolveEffectivePath(APIGatewayProxyRequestEvent request) {

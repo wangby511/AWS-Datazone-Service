@@ -72,6 +72,7 @@ structure CreateAssetInput {
     externalIdentifier: String
     glossaryTerms: StringList
     formsInput: DocumentList
+    clientToken: String
 }
 
 structure GetAssetInput {
@@ -97,6 +98,7 @@ structure CreateAssetRevisionInput {
     typeRevision: String
     glossaryTerms: StringList
     formsInput: DocumentList
+    clientToken: String
 }
 
 structure AssetOutput {
@@ -129,6 +131,7 @@ structure CreateListingChangeSetInput {
     entityRevision: String
     @required
     entityType: String
+    clientToken: String
 }
 
 structure CreateListingChangeSetOutput {

@@ -68,6 +68,7 @@ structure CreateSubscriptionTargetInput {
     authorizedPrincipals: StringList
     subscriptionTargetConfig: DocumentList
     subscriptionGrantCreationMode: String
+    clientToken: String
 }
 
 structure ListSubscriptionTargetsInput {
@@ -100,6 +101,7 @@ structure UpdateSubscriptionTargetInput {
     authorizedPrincipals: StringList
     subscriptionTargetConfig: DocumentList
     subscriptionGrantCreationMode: String
+    clientToken: String
 }
 
 structure SubscriptionTargetOutput {
@@ -182,6 +184,7 @@ structure CreateSubscriptionRequestInput {
     subscribedListings: DocumentList
     @required
     subscribedPrincipals: DocumentList
+    clientToken: String
 }
 
 structure ListSubscriptionRequestsInput {
@@ -356,6 +359,7 @@ structure CreateSubscriptionGrantInput {
     @required
     grantedEntity: Document
     assetTargetNames: DocumentList
+    clientToken: String
 }
 
 structure ListSubscriptionGrantsInput {

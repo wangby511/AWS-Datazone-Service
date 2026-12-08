@@ -77,6 +77,7 @@ structure CreateDataSourceInput {
     schedule: Document
     assetFormsInput: DocumentList
     recommendation: Document
+    clientToken: String
 }
 
 structure ListDataSourcesInput {
@@ -114,6 +115,7 @@ structure UpdateDataSourceInput {
     schedule: Document
     assetFormsInput: DocumentList
     recommendation: Document
+    clientToken: String
 }
 
 structure DataSourceOutput {

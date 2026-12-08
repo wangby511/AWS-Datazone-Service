@@ -17,6 +17,7 @@ import com.example.model.EnvironmentProfile;
 import com.example.model.FormType;
 import com.example.model.Glossary;
 import com.example.model.GlossaryTerm;
+import com.example.model.IdempotencyRecord;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -95,6 +96,8 @@ class EnvironmentDispatcherTest {
     private DynamoDbTable<DataProduct> mockDataProductTable;
     @Mock
     private DynamoDbTable<AssetFilter> mockAssetFilterTable;
+    @Mock
+    private DynamoDbTable<IdempotencyRecord> mockIdempotencyTable;
 
     private EnvironmentDispatcher createDispatcher() {
         return new EnvironmentDispatcher(
@@ -103,12 +106,12 @@ class EnvironmentDispatcherTest {
                 mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
                 mockUserProfileTable, mockProjectMembershipTable, mockDomainUnitTable,
                 mockFormTypeTable, mockAssetTypeTable, mockGlossaryTable, mockGlossaryTermTable,
-                mockDataProductTable, mockAssetFilterTable,
+                mockDataProductTable, mockAssetFilterTable, mockIdempotencyTable,
                 EnvironmentDispatcher.createDefaultObjectMapper());
     }
 
     @Test
-    void testDynamoDbBeanTableSchemasForAll20Tables() {
+    void testDynamoDbBeanTableSchemasForAll21Tables() {
         TableSchema<Domain> domainSchema = TableSchema.fromBean(Domain.class);
         assertEquals("id", domainSchema.tableMetadata().primaryPartitionKey());
 
@@ -212,6 +215,9 @@ class EnvironmentDispatcherTest {
         assertEquals("id", filterSchema.tableMetadata().primaryPartitionKey());
         assertEquals("domainId", filterSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
         assertEquals("assetId", filterSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_ASSET));
+
+        TableSchema<IdempotencyRecord> idempotencySchema = TableSchema.fromBean(IdempotencyRecord.class);
+        assertEquals("tokenKey", idempotencySchema.tableMetadata().primaryPartitionKey());
     }
 
     @Test

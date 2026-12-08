@@ -5,7 +5,7 @@
 [![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20DynamoDB-yellow)](https://aws.amazon.com/)
 
 A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simulates core resource management workflows from the [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html). It provides end-to-end coverage across **multi-tenant RBAC governance, catalog schema & business glossary governance, enterprise packaged consumption (`DataProduct` & `AssetFilter`), and data production-to-consumption workflows**:
-**Domain / DomainUnit / UserProfile → Project / ProjectMembership → FormType / AssetType / Glossary / GlossaryTerm → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / AssetFilter / DataProduct / Listing / Search → SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant** (**96** `/v2` RESTful routes, **20** DynamoDB tables).
+**Domain / DomainUnit / UserProfile → Project / ProjectMembership → FormType / AssetType / Glossary / GlossaryTerm → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / AssetFilter / DataProduct / Listing / Search → SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant** (**96** `/v2` RESTful routes, **21** DynamoDB tables).
 
 ## 📚 Table of Contents
 - [Architecture](#-architecture)
@@ -22,7 +22,10 @@ A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simula
 
 * **Contract Layer (Spec-First / Smithy 2.0)**: `smithy/model/*.smithy` defines all 96 DataZone APIs using AWS standard `restJson1`, `@cors`, and `@aws.apigateway#integration` traits as the single source of truth. Running `mvn clean package` validates the model during `generate-resources` and generates an API Gateway-ready OpenAPI 3.0 spec (`target/smithy/openapi/openapi/DataZoneService.openapi.json`) consumed directly by CDK `SpecRestApi` (Smithy runs strictly as a build-time Maven plugin and is never bundled into the Lambda Fat Jar).
 * **Compute Layer**: AWS Lambda (Java 17) handles API Gateway proxy integration events.
-* **Routing & Dispatch Layer**: `EnvironmentDispatcher` + Trie-based `RouteRouter` dispatch all 96 `/v2` routes (supporting both O(1) explicit `SpecRestApi` route templates and `{proxy+}` dynamic path resolution). Unit tests enforce 1-to-1 route parity between the Smithy model and Java dispatcher, returning AWS-style JSON responses and `x-amzn-ErrorType` headers.
+* **Routing, Request Correlation & Idempotency Layer**:
+  * `EnvironmentDispatcher` + Trie-based `RouteRouter` dispatch all 96 `/v2` routes (supporting both O(1) explicit `SpecRestApi` route templates and `{proxy+}` dynamic path resolution), with unit tests enforcing 1-to-1 route parity between the Smithy model and Java dispatcher.
+  * **AWS Request Correlation (`x-amzn-RequestId`) & Observability**: Every response (2xx, 204, 4xx, 5xx, and idempotent replays) carries `x-amzn-RequestId` (resolved from Lambda `Context.awsRequestId` → API Gateway `requestContext.requestId` → UUID) alongside `x-amzn-ErrorType` on errors and structured single-line JSON access logs (`requestId`, `httpMethod`, `path`, `caller`, `statusCode`, `idempotentReplay`, `durationMs`).
+  * **Protocol-Level `clientToken` Idempotency**: `IdempotencyManager` backed by the `IdempotencyRecord` DynamoDB table (24-hour TTL on `expiresAt`) validates `clientToken` (`1..128` chars) on mutating requests (`POST`/`PUT`/`PATCH`), computes a canonical SHA-256 request body fingerprint, replays exact cached 2xx responses on retry, returns `409 ConflictException` when a token is reused with different parameters, and never caches 4xx/5xx failures.
 * **Multi-Tenant Authorization Layer (RBAC)**: `CallerContextUtils` (supports `x-datazone-user-id` header or API Gateway IAM SigV4 `requestContext.identity.userArn`, defaulting to `"SYSTEM"`) and `AuthorizationUtils` enforce `ProjectMembership` roles and inherited `DomainUnit` ownership (blocking `DEACTIVATED` / `NOT_ASSIGNED` users and returning `403 AccessDeniedException` on unauthorized calls):
   * `PROJECT_OWNER`: `Update/DeleteProject`, `Create/DeleteProjectMembership`, `Create/Update/DeleteEnvironmentProfile`, `Create/Update/DeleteSubscriptionTarget`, `Accept/RejectSubscriptionRequest`, `CancelSubscription` (consumer), `RevokeSubscription` (approver).
   * `PROJECT_OWNER` / `PROJECT_CONTRIBUTOR`: `Create/Update/DeleteEnvironment`, `Create/DeleteAsset`, `CreateAssetRevision`, `Create/Update/DeleteAssetFilter`, `Create/DeleteDataProduct`, `CreateDataProductRevision`, `CreateListingChangeSet`, `Create/DeleteFormType`, `Create/DeleteAssetType`, `Create/Update/DeleteGlossary`, `Create/Update/DeleteGlossaryTerm`, `Create/Update/DeleteDataSource`, `StartDataSourceRun`, `CreateSubscriptionRequest`, `Create/DeleteSubscriptionGrant`.
@@ -31,7 +34,7 @@ A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simula
 * **Enterprise Packaged Consumption & Fine-Grained Filtering (`DataProduct` & `AssetFilter`)**:
   * Bundle multiple same-project `Asset` revisions into versioned, publishable `DataProduct` packages (`CreateListingChangeSet(DATA_PRODUCT)`, `Search(DATA_PRODUCT)`, `SearchListings`, `GetListing`, and multi-asset `SubscriptionGrant` provisioning).
   * Define column-level (`columnConfiguration`) or row-level (`rowConfiguration`, 12 recursive predicate operators) `AssetFilter`s validated by `AssetFilterValidator` (mutually exclusive union + asset schema column validation, computing `effectiveColumnNames` / `effectiveRowFilter`). `CreateAssetRevision` automatically re-validates attached filters on schema drift (`VALID` ↔ `INVALID` with `errorMessage`), and `AcceptSubscriptionRequest` binds `assetScopes.filterIds` onto both automatic and subsequent manual `SubscriptionGrant`s.
-* **Persistence Layer** (20 DynamoDB tables via AWS SDK v2 Enhanced Client):
+* **Persistence Layer** (21 DynamoDB tables via AWS SDK v2 Enhanced Client):
   * **Domain** (`DOMAIN_TABLE_NAME`): PK `id`
   * **DomainUnit** (`DOMAIN_UNIT_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-parent`
   * **UserProfile** (`USER_PROFILE_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-user-key`
@@ -52,6 +55,7 @@ A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simula
   * **SubscriptionRequest** (`SUBSCRIPTION_REQUEST_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-approver-project`, `by-requester-project`
   * **Subscription** (`SUBSCRIPTION_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-listing`, `by-owning-project`, `by-approver-project`
   * **SubscriptionGrant** (`SUBSCRIPTION_GRANT_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-subscription`, `by-target`, `by-environment`
+  * **IdempotencyRecord** (`IDEMPOTENCY_TABLE_NAME`): PK `tokenKey`, TTL attribute `expiresAt` (24-hour `clientToken` deduplication & parameter-mismatch detection)
 
 ## 🚀 Quick Start
 
