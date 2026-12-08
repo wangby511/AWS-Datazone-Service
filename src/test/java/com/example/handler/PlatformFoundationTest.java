@@ -224,4 +224,137 @@ class PlatformFoundationTest {
         assertEquals(201, afterExpiryResp.getStatusCode());
         verify(mockDomainTable, times(2)).putItem(any(Domain.class));
     }
+
+    @Test
+    void testGlobalInactiveUserGateAndHardenedRbacAcrossDomainAndSubscriptionHandlers() throws Exception {
+        // 1. Global inactive-caller gate blocks DEACTIVATED caller even on read endpoints via EnvironmentDispatcher
+        EnvironmentDispatcher dispatcher = createDispatcher();
+        when(mockUserProfileTable.getItem(Key.builder().partitionValue(DEACTIVATED_ID).build()))
+                .thenReturn(UserProfile.builder()
+                        .id(DEACTIVATED_ID).domainId(DOMAIN_ID).status(UserProfileStatus.DEACTIVATED).build());
+
+        APIGatewayProxyResponseEvent deactivatedRead = dispatcher.handleRequest(
+                new APIGatewayProxyRequestEvent()
+                        .withHttpMethod("GET")
+                        .withPath("/v2/domains/" + DOMAIN_ID + "/assets/" + ASSET_ID)
+                        .withHeaders(Map.of(Constants.CALLER_USER_HEADER, DEACTIVATED_ID)),
+                null);
+        assertEquals(403, deactivatedRead.getStatusCode());
+        assertEquals("AccessDeniedException", deactivatedRead.getHeaders().get(Constants.ERROR_TYPE_HEADER));
+        assertNotNull(deactivatedRead.getHeaders().get(Constants.REQUEST_ID_HEADER));
+        verify(mockAssetTable, never()).getItem(any(Key.class));
+
+        // 2. UpdateSubscriptionRequest & DeleteSubscriptionRequest enforce requester project membership
+        SubscriptionRequest pendingReq = SubscriptionRequest.builder()
+                .id(SUB_REQ_ID).domainId(DOMAIN_ID).requesterProjectId(PROJ_ID)
+                .status(SubscriptionRequestStatus.PENDING).requestReason("Old").build();
+        when(mockSubRequestTable.getItem(Key.builder().partitionValue(SUB_REQ_ID).build())).thenReturn(pendingReq);
+        when(mockUserProfileTable.getItem(Key.builder().partitionValue(OWNER_ID).build()))
+                .thenReturn(UserProfile.builder().id(OWNER_ID).domainId(DOMAIN_ID).status(UserProfileStatus.ACTIVATED).build());
+        when(mockUserProfileTable.getItem(Key.builder().partitionValue(OUTSIDER_ID).build()))
+                .thenReturn(UserProfile.builder().id(OUTSIDER_ID).domainId(DOMAIN_ID).status(UserProfileStatus.ACTIVATED).build());
+        when(mockProjectMembershipTable.getItem(Key.builder().partitionValue(PROJ_ID).sortValue("USER#" + OWNER_ID).build()))
+                .thenReturn(ProjectMembership.builder()
+                        .projectId(PROJ_ID).memberKey("USER#" + OWNER_ID).domainId(DOMAIN_ID)
+                        .designation(UserDesignation.PROJECT_CONTRIBUTOR).build());
+        when(mockProjectMembershipTable.getItem(Key.builder().partitionValue(PROJ_ID).sortValue("USER#" + OUTSIDER_ID).build()))
+                .thenReturn(null);
+
+        UpdateSubscriptionRequest updateSubReq = new UpdateSubscriptionRequest(
+                mockSubRequestTable, mockProjectMembershipTable, mockUserProfileTable, mapper);
+        APIGatewayProxyResponseEvent outsiderUpdate = updateSubReq.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", SUB_REQ_ID))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OUTSIDER_ID))
+                .withBody("{\"requestReason\":\"Hijacked\"}"));
+        assertEquals(403, outsiderUpdate.getStatusCode());
+
+        APIGatewayProxyResponseEvent memberUpdate = updateSubReq.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", SUB_REQ_ID))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OWNER_ID))
+                .withBody("{\"requestReason\":\"Updated reason\"}"));
+        assertEquals(200, memberUpdate.getStatusCode());
+        assertEquals(OWNER_ID, pendingReq.getUpdatedBy());
+
+        DeleteSubscriptionRequest deleteSubReq = new DeleteSubscriptionRequest(
+                mockSubRequestTable, mockProjectMembershipTable, mockUserProfileTable, mapper);
+        assertEquals(403, deleteSubReq.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", SUB_REQ_ID))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OUTSIDER_ID))).getStatusCode());
+        assertEquals(204, deleteSubReq.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", SUB_REQ_ID))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OWNER_ID))).getStatusCode());
+
+        // 3. UpdateSubscriptionGrantStatus enforces consumer environment project membership
+        SubscriptionGrant grant = SubscriptionGrant.builder()
+                .id(GRANT_ID).domainId(DOMAIN_ID).environmentId(ENV_ID)
+                .assets(List.of(SubscribedAsset.builder().assetId(ASSET_ID).status(SubscriptionGrantStatus.GRANT_PENDING).build()))
+                .build();
+        when(mockSubGrantTable.getItem(Key.builder().partitionValue(GRANT_ID).build())).thenReturn(grant);
+        when(mockEnvironmentTable.getItem(Key.builder().partitionValue(ENV_ID).build()))
+                .thenReturn(Environment.builder().id(ENV_ID).domainId(DOMAIN_ID).projectId(PROJ_ID).build());
+
+        UpdateSubscriptionGrantStatus updateGrantStatus = new UpdateSubscriptionGrantStatus(
+                mockSubGrantTable, mockEnvironmentTable, mockProjectMembershipTable, mockUserProfileTable, mapper);
+        assertEquals(403, updateGrantStatus.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", GRANT_ID, "assetIdentifier", ASSET_ID))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OUTSIDER_ID))
+                .withBody("{\"status\":\"GRANTED\"}")).getStatusCode());
+        APIGatewayProxyResponseEvent grantOk = updateGrantStatus.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "identifier", GRANT_ID, "assetIdentifier", ASSET_ID))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OWNER_ID))
+                .withBody("{\"status\":\"GRANTED\"}"));
+        assertEquals(200, grantOk.getStatusCode());
+        assertEquals(OWNER_ID, grant.getUpdatedBy());
+
+        // 4. UpdateDomain, DeleteDomain, CreateUserProfile, UpdateUserProfile enforce Root DomainUnit Owner RBAC
+        Domain domain = Domain.builder()
+                .id(DOMAIN_ID).name("Core").status(DomainStatus.AVAILABLE).rootDomainUnitId(ROOT_UNIT_ID).build();
+        DomainUnit rootUnit = DomainUnit.builder()
+                .id(ROOT_UNIT_ID).domainId(DOMAIN_ID).name("root")
+                .owners(List.of(DomainUnitOwnerProperties.builder()
+                        .user(DomainUnitUserProperties.builder().userId(OWNER_ID).build()).build()))
+                .build();
+        when(mockDomainTable.getItem(Key.builder().partitionValue(DOMAIN_ID).build())).thenReturn(domain);
+        when(mockDomainUnitTable.getItem(Key.builder().partitionValue(ROOT_UNIT_ID).build())).thenReturn(rootUnit);
+
+        UpdateDomain updateDomain = new UpdateDomain(mockDomainTable, mockDomainUnitTable, mockUserProfileTable, mapper);
+        assertEquals(403, updateDomain.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OUTSIDER_ID))
+                .withBody("{\"description\":\"Unauthorized\"}")).getStatusCode());
+        assertEquals(200, updateDomain.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OWNER_ID))
+                .withBody("{\"description\":\"Authorized\"}")).getStatusCode());
+
+        DeleteDomain deleteDomain = new DeleteDomain(
+                mockDomainTable, mockProjectTable, mockEnvProfileTable, mockEnvironmentTable,
+                mockAssetTable, mockDataSourceTable, mockDataSourceRunTable,
+                mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
+                mockUserProfileTable, mockProjectMembershipTable, mockDomainUnitTable,
+                mockFormTypeTable, mockAssetTypeTable, mockGlossaryTable, mockGlossaryTermTable,
+                mockDataProductTable, mockAssetFilterTable, mapper);
+        assertEquals(403, deleteDomain.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withQueryStringParameters(Map.of("skipDeletionCheck", "true"))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OUTSIDER_ID))).getStatusCode());
+        assertEquals(202, deleteDomain.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withQueryStringParameters(Map.of("skipDeletionCheck", "true"))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OWNER_ID))).getStatusCode());
+
+        CreateUserProfile createProfile = new CreateUserProfile(
+                mockUserProfileTable, mockDomainTable, mockDomainUnitTable, mapper);
+        assertEquals(403, createProfile.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OUTSIDER_ID))
+                .withBody("{\"userIdentifier\":\"alice@example.com\"}")).getStatusCode());
+
+        UpdateUserProfile updateProfile = new UpdateUserProfile(
+                mockUserProfileTable, mockDomainTable, mockProjectMembershipTable, mockDomainUnitTable, mapper);
+        assertEquals(403, updateProfile.handle(new APIGatewayProxyRequestEvent()
+                .withPathParameters(Map.of("domainIdentifier", DOMAIN_ID, "userIdentifier", OWNER_ID))
+                .withHeaders(Map.of(Constants.CALLER_USER_HEADER, OUTSIDER_ID))
+                .withBody("{\"status\":\"DEACTIVATED\"}")).getStatusCode());
+    }
 }

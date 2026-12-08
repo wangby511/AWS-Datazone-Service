@@ -4,8 +4,11 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.SubscriptionRequestStatus;
 import com.example.model.SubscriptionRequest;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -16,10 +19,22 @@ import java.util.Map;
 public class DeleteSubscriptionRequest implements RouteHandler {
 
     private final DynamoDbTable<SubscriptionRequest> requestTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public DeleteSubscriptionRequest(DynamoDbTable<SubscriptionRequest> requestTable, ObjectMapper mapper) {
+        this(requestTable, null, null, mapper);
+    }
+
+    public DeleteSubscriptionRequest(
+            DynamoDbTable<SubscriptionRequest> requestTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.requestTable = requestTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -49,6 +64,13 @@ public class DeleteSubscriptionRequest implements RouteHandler {
                 return ResponseUtils.conflictError(
                         "Cannot delete subscription request in status " + existing.getStatus() + ". Only PENDING requests can be deleted.",
                         mapper);
+            }
+
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, existing.getRequesterProjectId(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
             }
 
             requestTable.deleteItem(Key.builder().partitionValue(identifier).build());

@@ -6,7 +6,10 @@ import com.example.constant.Constants;
 import com.example.dto.UpdateDomainRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
+import com.example.model.DomainUnit;
 import com.example.model.StatusEnums.DomainStatus;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,10 +22,22 @@ import java.util.Map;
 public class UpdateDomain implements RouteHandler {
 
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<DomainUnit> domainUnitTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public UpdateDomain(DynamoDbTable<Domain> domainTable, ObjectMapper mapper) {
+        this(domainTable, null, null, mapper);
+    }
+
+    public UpdateDomain(
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.domainTable = domainTable;
+        this.domainUnitTable = domainUnitTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -73,6 +88,16 @@ public class UpdateDomain implements RouteHandler {
             }
             if (existing.getStatus() == DomainStatus.DELETING || existing.getStatus() == DomainStatus.DELETED) {
                 return ResponseUtils.conflictError("Cannot update domain in status " + existing.getStatus() + ".", mapper);
+            }
+
+            if (domainUnitTable != null && existing.getRootDomainUnitId() != null) {
+                DomainUnit rootUnit = domainUnitTable.getItem(
+                        Key.builder().partitionValue(existing.getRootDomainUnitId()).build());
+                String denied = AuthorizationUtils.checkDomainUnitOwnerPermission(
+                        request, identifier, rootUnit, domainUnitTable, userProfileTable);
+                if (denied != null) {
+                    return ResponseUtils.accessDeniedError(denied, mapper);
+                }
             }
 
             if (reqBody.getName() != null) {

@@ -25,6 +25,7 @@ import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionRequest;
 import com.example.model.SubscriptionTarget;
 import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
@@ -135,6 +136,16 @@ public class DeleteDomain implements RouteHandler {
             Domain existing = domainTable.getItem(Key.builder().partitionValue(identifier).build());
             if (existing == null) {
                 return ResponseUtils.notFoundError("Domain not found.", mapper);
+            }
+
+            if (existing.getRootDomainUnitId() != null) {
+                DomainUnit rootUnit = domainUnitTable.getItem(
+                        Key.builder().partitionValue(existing.getRootDomainUnitId()).build());
+                String denied = AuthorizationUtils.checkDomainUnitOwnerPermission(
+                        request, identifier, rootUnit, domainUnitTable, userProfileTable);
+                if (denied != null) {
+                    return ResponseUtils.accessDeniedError(denied, mapper);
+                }
             }
 
             if (!skipDeletionCheck) {

@@ -41,6 +41,7 @@ import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionRequest;
 import com.example.model.SubscriptionTarget;
 import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
 import com.example.utils.CallerContextUtils;
 import com.example.utils.IdempotencyManager;
 import com.example.utils.ResponseUtils;
@@ -60,6 +61,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
 
     private final RouteRouter router = new RouteRouter();
     private final ObjectMapper objectMapper;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final IdempotencyManager idempotencyManager;
 
     public EnvironmentDispatcher() {
@@ -113,6 +115,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 ? enhancedClient.table(idempotencyTableName, TableSchema.fromBean(IdempotencyRecord.class))
                 : null;
 
+        this.userProfileTable = userProfileTable;
         this.idempotencyManager = new IdempotencyManager(idempotencyTable);
 
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
@@ -175,6 +178,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<IdempotencyRecord> idempotencyTable,
             ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+        this.userProfileTable = userProfileTable;
         this.idempotencyManager = new IdempotencyManager(idempotencyTable);
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
@@ -225,7 +229,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains", "POST", new CreateDomain(domainTable, domainUnitTable, mapper));
         register("/v2/domains", "GET", new ListDomains(domainTable, mapper));
         register("/v2/domains/{domainIdentifier}", "GET", new GetDomain(domainTable, mapper));
-        register("/v2/domains/{domainIdentifier}", "PUT", new UpdateDomain(domainTable, mapper));
+        register("/v2/domains/{domainIdentifier}", "PUT", new UpdateDomain(domainTable, domainUnitTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}", "DELETE",
                 new DeleteDomain(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                         dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
@@ -258,11 +262,11 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
 
         // UserProfile API
         register("/v2/domains/{domainIdentifier}/user-profiles", "POST",
-                new CreateUserProfile(userProfileTable, domainTable, mapper));
+                new CreateUserProfile(userProfileTable, domainTable, domainUnitTable, mapper));
         register("/v2/domains/{domainIdentifier}/user-profiles/{userIdentifier}", "GET",
                 new GetUserProfile(userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/user-profiles/{userIdentifier}", "PUT",
-                new UpdateUserProfile(userProfileTable, domainTable, projectMembershipTable, mapper));
+                new UpdateUserProfile(userProfileTable, domainTable, projectMembershipTable, domainUnitTable, mapper));
         register("/v2/domains/{domainIdentifier}/search-user-profiles", "POST",
                 new SearchUserProfiles(userProfileTable, domainTable, mapper));
 
@@ -441,9 +445,9 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}", "GET",
                 new GetSubscriptionRequestDetails(subscriptionRequestTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}", "PATCH",
-                new UpdateSubscriptionRequest(subscriptionRequestTable, mapper));
+                new UpdateSubscriptionRequest(subscriptionRequestTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}", "DELETE",
-                new DeleteSubscriptionRequest(subscriptionRequestTable, mapper));
+                new DeleteSubscriptionRequest(subscriptionRequestTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}/accept", "PUT",
                 new AcceptSubscriptionRequest(subscriptionRequestTable, subscriptionTable, subscriptionTargetTable,
                         subscriptionGrantTable, assetTable, domainTable, projTable, projectMembershipTable,
@@ -469,7 +473,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}/subscription-grants/{identifier}", "DELETE",
                 new DeleteSubscriptionGrant(subscriptionGrantTable, environmentTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-grants/{identifier}/status/{assetIdentifier}", "PATCH",
-                new UpdateSubscriptionGrantStatus(subscriptionGrantTable, mapper));
+                new UpdateSubscriptionGrantStatus(subscriptionGrantTable, environmentTable, projectMembershipTable, userProfileTable, mapper));
     }
 
     @Override
@@ -537,8 +541,17 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                     false);
         }
 
-        // Protocol-level clientToken idempotency interception for mutating requests (POST/PUT/PATCH)
+        // Domain-level caller status gate: block DEACTIVATED / NOT_ASSIGNED callers across all domain-scoped APIs
         Map<String, String> pathParams = request.getPathParameters();
+        String domainId = (pathParams != null) ? pathParams.get("domainIdentifier") : null;
+        if (domainId != null && !domainId.isBlank()) {
+            String inactiveErr = AuthorizationUtils.checkActiveCallerProfile(request, domainId, userProfileTable);
+            if (inactiveErr != null) {
+                return new DispatchOutcome(ResponseUtils.accessDeniedError(inactiveErr, objectMapper), false);
+            }
+        }
+
+        // Protocol-level clientToken idempotency interception for mutating requests (POST/PUT/PATCH)
         String callerId = CallerContextUtils.resolveCallerId(request);
         String scopePath = buildIdempotencyScopePath(normalizedPath, pathParams);
         IdempotencyManager.ExtractionResult extraction = idempotencyManager.extractAndValidate(

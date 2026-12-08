@@ -6,6 +6,7 @@ import com.example.constant.Constants;
 import com.example.dto.CreateUserProfileRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
+import com.example.model.DomainUnit;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.UserProfileStatus;
 import com.example.model.StatusEnums.UserProfileType;
@@ -29,14 +30,24 @@ public class CreateUserProfile implements RouteHandler {
 
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final DynamoDbTable<Domain> domainTable;
+    private final DynamoDbTable<DomainUnit> domainUnitTable;
     private final ObjectMapper mapper;
 
     public CreateUserProfile(
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
+        this(userProfileTable, domainTable, null, mapper);
+    }
+
+    public CreateUserProfile(
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
+            ObjectMapper mapper) {
         this.userProfileTable = userProfileTable;
         this.domainTable = domainTable;
+        this.domainUnitTable = domainUnitTable;
         this.mapper = mapper;
     }
 
@@ -87,6 +98,16 @@ public class CreateUserProfile implements RouteHandler {
             if (domain.getStatus() != DomainStatus.AVAILABLE) {
                 return ResponseUtils.conflictError(
                         "Cannot create user profile when domain status is " + domain.getStatus() + ".", mapper);
+            }
+
+            if (domainUnitTable != null && domain.getRootDomainUnitId() != null) {
+                DomainUnit rootUnit = domainUnitTable.getItem(
+                        Key.builder().partitionValue(domain.getRootDomainUnitId()).build());
+                String denied = AuthorizationUtils.checkDomainUnitOwnerPermission(
+                        request, domainIdentifier, rootUnit, domainUnitTable, userProfileTable);
+                if (denied != null) {
+                    return ResponseUtils.accessDeniedError(denied, mapper);
+                }
             }
 
             // Uniqueness check: (domainId, userIdentifier) must be unique

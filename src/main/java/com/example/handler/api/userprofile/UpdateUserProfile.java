@@ -6,6 +6,7 @@ import com.example.constant.Constants;
 import com.example.dto.UpdateUserProfileRequest;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Domain;
+import com.example.model.DomainUnit;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.UserDesignation;
@@ -30,13 +31,14 @@ public class UpdateUserProfile implements RouteHandler {
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final DynamoDbTable<Domain> domainTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<DomainUnit> domainUnitTable;
     private final ObjectMapper mapper;
 
     public UpdateUserProfile(
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<Domain> domainTable,
             ObjectMapper mapper) {
-        this(userProfileTable, domainTable, null, mapper);
+        this(userProfileTable, domainTable, null, null, mapper);
     }
 
     public UpdateUserProfile(
@@ -44,9 +46,19 @@ public class UpdateUserProfile implements RouteHandler {
             DynamoDbTable<Domain> domainTable,
             DynamoDbTable<ProjectMembership> membershipTable,
             ObjectMapper mapper) {
+        this(userProfileTable, domainTable, membershipTable, null, mapper);
+    }
+
+    public UpdateUserProfile(
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
+            ObjectMapper mapper) {
         this.userProfileTable = userProfileTable;
         this.domainTable = domainTable;
         this.membershipTable = membershipTable;
+        this.domainUnitTable = domainUnitTable;
         this.mapper = mapper;
     }
 
@@ -101,6 +113,16 @@ public class UpdateUserProfile implements RouteHandler {
             if (domain.getStatus() != DomainStatus.AVAILABLE) {
                 return ResponseUtils.conflictError(
                         "Cannot update user profile when domain status is " + domain.getStatus() + ".", mapper);
+            }
+
+            if (domainUnitTable != null && domain.getRootDomainUnitId() != null) {
+                DomainUnit rootUnit = domainUnitTable.getItem(
+                        Key.builder().partitionValue(domain.getRootDomainUnitId()).build());
+                String denied = AuthorizationUtils.checkDomainUnitOwnerPermission(
+                        request, domainIdentifier, rootUnit, domainUnitTable, userProfileTable);
+                if (denied != null) {
+                    return ResponseUtils.accessDeniedError(denied, mapper);
+                }
             }
 
             UserProfile existing = AuthorizationUtils.resolveUserProfile(userProfileTable, domainIdentifier, userIdentifier);

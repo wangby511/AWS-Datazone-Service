@@ -54,7 +54,15 @@ public class AuthorizationUtils {
                 .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(userKey).build()))
                 .limit(1)
                 .build();
-        var iter = userProfileTable.index(Constants.GSI_BY_USER_KEY).query(req).iterator();
+        var idx = userProfileTable.index(Constants.GSI_BY_USER_KEY);
+        if (idx == null) {
+            return null;
+        }
+        var pages = idx.query(req);
+        if (pages == null) {
+            return null;
+        }
+        var iter = pages.iterator();
         if (iter.hasNext()) {
             List<UserProfile> items = iter.next().items();
             if (!items.isEmpty()) {
@@ -72,6 +80,27 @@ public class AuthorizationUtils {
         return profile != null
                 && (profile.getStatus() == UserProfileStatus.DEACTIVATED
                 || profile.getStatus() == UserProfileStatus.NOT_ASSIGNED);
+    }
+
+    /**
+     * Domain-level caller status gate: blocks explicit non-SYSTEM callers whose {@link UserProfile}
+     * in {@code domainId} is {@code DEACTIVATED} or {@code NOT_ASSIGNED} across all domain-scoped APIs
+     * (both read and write). Returns {@code null} if allowed, or an error string if denied (403).
+     */
+    public static String checkActiveCallerProfile(
+            APIGatewayProxyRequestEvent request,
+            String domainId,
+            DynamoDbTable<UserProfile> userProfileTable) {
+        if (CallerContextUtils.isSystemCaller(request) || userProfileTable == null
+                || domainId == null || domainId.isBlank()) {
+            return null;
+        }
+        String caller = CallerContextUtils.resolveExplicitCaller(request);
+        UserProfile profile = resolveUserProfile(userProfileTable, domainId, caller);
+        if (isProfileInactive(profile)) {
+            return "Access denied: caller user profile is " + profile.getStatus() + ".";
+        }
+        return null;
     }
 
     /**

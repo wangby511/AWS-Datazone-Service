@@ -5,10 +5,15 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.dto.UpdateSubscriptionGrantStatusRequest;
 import com.example.handler.api.RouteHandler;
+import com.example.model.Environment;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.SubscriptionGrantOverallStatus;
 import com.example.model.StatusEnums.SubscriptionGrantStatus;
 import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionGrant.SubscribedAsset;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,10 +27,25 @@ import java.util.Map;
 public class UpdateSubscriptionGrantStatus implements RouteHandler {
 
     private final DynamoDbTable<SubscriptionGrant> grantTable;
+    private final DynamoDbTable<Environment> environmentTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public UpdateSubscriptionGrantStatus(DynamoDbTable<SubscriptionGrant> grantTable, ObjectMapper mapper) {
+        this(grantTable, null, null, null, mapper);
+    }
+
+    public UpdateSubscriptionGrantStatus(
+            DynamoDbTable<SubscriptionGrant> grantTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.grantTable = grantTable;
+        this.environmentTable = environmentTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -77,6 +97,18 @@ public class UpdateSubscriptionGrantStatus implements RouteHandler {
                 return ResponseUtils.notFoundError("Subscription grant not found in this domain.", mapper);
             }
 
+            if (environmentTable != null && grant.getEnvironmentId() != null) {
+                Environment env = environmentTable.getItem(Key.builder().partitionValue(grant.getEnvironmentId()).build());
+                if (env != null) {
+                    String denied = AuthorizationUtils.checkProjectPermission(
+                            request, domainIdentifier, env.getProjectId(),
+                            AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+                    if (denied != null) {
+                        return ResponseUtils.accessDeniedError(denied, mapper);
+                    }
+                }
+            }
+
             String now = Instant.now().toString();
             boolean assetFound = false;
             if (grant.getAssets() != null) {
@@ -107,7 +139,7 @@ public class UpdateSubscriptionGrantStatus implements RouteHandler {
 
             grant.setStatus(computeOverallStatus(grant.getAssets()));
             grant.setUpdatedAt(now);
-            grant.setUpdatedBy("SYSTEM");
+            grant.setUpdatedBy(CallerContextUtils.resolveCallerId(request));
 
             grantTable.putItem(grant);
 

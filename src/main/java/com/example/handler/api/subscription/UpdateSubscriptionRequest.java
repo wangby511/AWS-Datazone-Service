@@ -5,8 +5,12 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import com.example.constant.Constants;
 import com.example.dto.UpdateSubscriptionRequestInput;
 import com.example.handler.api.RouteHandler;
+import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.SubscriptionRequestStatus;
 import com.example.model.SubscriptionRequest;
+import com.example.model.UserProfile;
+import com.example.utils.AuthorizationUtils;
+import com.example.utils.CallerContextUtils;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,10 +23,22 @@ import java.util.Map;
 public class UpdateSubscriptionRequest implements RouteHandler {
 
     private final DynamoDbTable<SubscriptionRequest> requestTable;
+    private final DynamoDbTable<ProjectMembership> membershipTable;
+    private final DynamoDbTable<UserProfile> userProfileTable;
     private final ObjectMapper mapper;
 
     public UpdateSubscriptionRequest(DynamoDbTable<SubscriptionRequest> requestTable, ObjectMapper mapper) {
+        this(requestTable, null, null, mapper);
+    }
+
+    public UpdateSubscriptionRequest(
+            DynamoDbTable<SubscriptionRequest> requestTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            ObjectMapper mapper) {
         this.requestTable = requestTable;
+        this.membershipTable = membershipTable;
+        this.userProfileTable = userProfileTable;
         this.mapper = mapper;
     }
 
@@ -67,9 +83,16 @@ public class UpdateSubscriptionRequest implements RouteHandler {
                         "Cannot update subscription request in status " + existing.getStatus() + ".", mapper);
             }
 
+            String denied = AuthorizationUtils.checkProjectPermission(
+                    request, domainIdentifier, existing.getRequesterProjectId(),
+                    AuthorizationUtils.OWNER_OR_CONTRIBUTOR, userProfileTable, membershipTable);
+            if (denied != null) {
+                return ResponseUtils.accessDeniedError(denied, mapper);
+            }
+
             existing.setRequestReason(reqBody.getRequestReason());
             existing.setUpdatedAt(Instant.now().toString());
-            existing.setUpdatedBy("SYSTEM");
+            existing.setUpdatedBy(CallerContextUtils.resolveCallerId(request));
 
             requestTable.putItem(existing);
 
