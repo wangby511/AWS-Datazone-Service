@@ -85,6 +85,8 @@ structure DeleteDomainInput {
     @httpLabel
     @required
     domainIdentifier: String
+    @httpQuery("clientToken")
+    clientToken: String
     @httpQuery("skipDeletionCheck")
     skipDeletionCheck: Boolean
     @httpQuery("cascadeDelete")

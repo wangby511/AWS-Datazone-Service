@@ -27,6 +27,7 @@ public class Constants {
     public static final String DEFAULT_SYSTEM_CALLER = "SYSTEM";
     public static final int MAX_DOMAIN_UNIT_DEPTH = 5;
     public static final int CLIENT_TOKEN_MAX_LENGTH = 128;
+    public static final String CLIENT_TOKEN_REGEX = "^[\\x21-\\x7E]{1,128}$";
     public static final long IDEMPOTENCY_TTL_SECONDS = 86_400L;
     public static final String MANAGED_TYPE_PREFIX = "amazon.datazone.";
 

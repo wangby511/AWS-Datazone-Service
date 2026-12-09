@@ -141,7 +141,7 @@ class PlatformFoundationTest {
             return null;
         }).when(mockIdempotencyTable).putItem(any(IdempotencyRecord.class));
 
-        // 1. Blank or >128 char clientToken -> 400 ValidationException
+        // 1. Blank, whitespace-containing, or >128 char clientToken -> 400 ValidationException (AWS pattern [\x21-\x7E]{1,128})
         APIGatewayProxyResponseEvent blankTokenResp = dispatcher.handleRequest(
                 new APIGatewayProxyRequestEvent()
                         .withHttpMethod("POST")
@@ -151,6 +151,14 @@ class PlatformFoundationTest {
         assertEquals(400, blankTokenResp.getStatusCode());
         assertEquals("ValidationException", blankTokenResp.getHeaders().get(Constants.ERROR_TYPE_HEADER));
         assertNotNull(blankTokenResp.getHeaders().get(Constants.REQUEST_ID_HEADER));
+
+        APIGatewayProxyResponseEvent spaceTokenResp = dispatcher.handleRequest(
+                new APIGatewayProxyRequestEvent()
+                        .withHttpMethod("POST")
+                        .withPath("/v2/domains")
+                        .withBody("{\"name\":\"Dom\",\"domainExecutionRole\":\"arn:aws:iam::123456789012:role/r\",\"clientToken\":\"tok with space\"}"),
+                null);
+        assertEquals(400, spaceTokenResp.getStatusCode());
 
         String overLongToken = "x".repeat(129);
         APIGatewayProxyResponseEvent longTokenResp = dispatcher.handleRequest(
@@ -223,6 +231,38 @@ class PlatformFoundationTest {
                 null);
         assertEquals(201, afterExpiryResp.getStatusCode());
         verify(mockDomainTable, times(2)).putItem(any(Domain.class));
+
+        // 7. Query-param clientToken on DELETE /v2/domains/{id}?clientToken=...&skipDeletionCheck=true (AWS DeleteDomain)
+        when(mockDomainTable.getItem(Key.builder().partitionValue(DOMAIN_ID).build()))
+                .thenReturn(Domain.builder().id(DOMAIN_ID).name("ToDelete").status(DomainStatus.AVAILABLE).build());
+        APIGatewayProxyResponseEvent firstDelete = dispatcher.handleRequest(
+                new APIGatewayProxyRequestEvent()
+                        .withHttpMethod("DELETE")
+                        .withPath("/v2/domains/" + DOMAIN_ID)
+                        .withQueryStringParameters(Map.of("clientToken", "del-tok-1", "skipDeletionCheck", "true")),
+                null);
+        assertEquals(202, firstDelete.getStatusCode());
+        verify(mockDomainTable, times(1)).deleteItem(Key.builder().partitionValue(DOMAIN_ID).build());
+
+        // Retry same DELETE + clientToken + same query params -> 202 replay without calling deleteItem again
+        APIGatewayProxyResponseEvent replayDelete = dispatcher.handleRequest(
+                new APIGatewayProxyRequestEvent()
+                        .withHttpMethod("DELETE")
+                        .withPath("/v2/domains/" + DOMAIN_ID)
+                        .withQueryStringParameters(Map.of("clientToken", "del-tok-1", "skipDeletionCheck", "true")),
+                null);
+        assertEquals(202, replayDelete.getStatusCode());
+        assertEquals(firstDelete.getBody(), replayDelete.getBody());
+        verify(mockDomainTable, times(1)).deleteItem(Key.builder().partitionValue(DOMAIN_ID).build());
+
+        // Reuse same DELETE clientToken with DIFFERENT query params -> 409 ConflictException
+        APIGatewayProxyResponseEvent mismatchDelete = dispatcher.handleRequest(
+                new APIGatewayProxyRequestEvent()
+                        .withHttpMethod("DELETE")
+                        .withPath("/v2/domains/" + DOMAIN_ID)
+                        .withQueryStringParameters(Map.of("clientToken", "del-tok-1", "cascadeDelete", "true")),
+                null);
+        assertEquals(409, mismatchDelete.getStatusCode());
     }
 
     @Test

@@ -30,7 +30,7 @@ import java.util.TreeMap;
  */
 public class IdempotencyManager {
 
-    private static final Set<String> MUTATING_METHODS = Set.of("POST", "PUT", "PATCH");
+    private static final Set<String> MUTATING_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
 
     private final DynamoDbTable<IdempotencyRecord> idempotencyTable;
     private final ObjectMapper canonicalMapper;
@@ -52,47 +52,62 @@ public class IdempotencyManager {
     }
 
     /**
-     * Inspects a mutating request body for {@code clientToken}.
-     * Returns {@code context == null && validationError == null} when the request does not carry a {@code clientToken}.
+     * Inspects a mutating request (JSON body and/or {@code ?clientToken=} query parameter, e.g. {@code DeleteDomain})
+     * for {@code clientToken}, validates against AWS DataZone pattern {@code ^[\x21-\x7E]{1,128}$},
+     * and computes a canonical SHA-256 fingerprint over both query parameters and JSON body.
      */
     public ExtractionResult extractAndValidate(
             String callerId,
             String httpMethod,
             String normalizedPath,
+            Map<String, String> queryParams,
             String rawBody,
             ObjectMapper mapper) {
         if (httpMethod == null || !MUTATING_METHODS.contains(httpMethod.toUpperCase())) {
             return new ExtractionResult(null, null);
         }
-        if (rawBody == null || rawBody.isBlank()) {
-            return new ExtractionResult(null, null);
+
+        String queryToken = (queryParams != null) ? queryParams.get("clientToken") : null;
+        String bodyToken = null;
+        JsonNode root = null;
+
+        if (rawBody != null && !rawBody.isBlank()) {
+            try {
+                root = mapper.readTree(rawBody);
+            } catch (Exception ignored) {
+                // Let the downstream handler emit its standard JSON validation error
+                if (queryToken == null) {
+                    return new ExtractionResult(null, null);
+                }
+            }
+            if (root != null && root.isObject() && root.has("clientToken") && !root.get("clientToken").isNull()) {
+                JsonNode tokenNode = root.get("clientToken");
+                if (!tokenNode.isTextual()) {
+                    return new ExtractionResult(null,
+                            ResponseUtils.validationError("clientToken must be a string.", mapper));
+                }
+                bodyToken = tokenNode.asText();
+            }
         }
 
-        JsonNode root;
-        try {
-            root = mapper.readTree(rawBody);
-        } catch (Exception ignored) {
-            // Let the downstream handler emit its standard JSON validation error
-            return new ExtractionResult(null, null);
-        }
-        if (root == null || !root.isObject() || !root.has("clientToken") || root.get("clientToken").isNull()) {
-            return new ExtractionResult(null, null);
-        }
-
-        JsonNode tokenNode = root.get("clientToken");
-        if (!tokenNode.isTextual()) {
+        if (queryToken != null && bodyToken != null && !queryToken.equals(bodyToken)) {
             return new ExtractionResult(null,
-                    ResponseUtils.validationError("clientToken must be a string.", mapper));
+                    ResponseUtils.validationError("Conflicting clientToken values in query parameter and request body.", mapper));
         }
-        String clientToken = tokenNode.asText();
-        if (clientToken.isBlank() || clientToken.length() > Constants.CLIENT_TOKEN_MAX_LENGTH) {
+
+        String clientToken = (bodyToken != null) ? bodyToken : queryToken;
+        if (clientToken == null) {
+            return new ExtractionResult(null, null);
+        }
+        if (!clientToken.matches(Constants.CLIENT_TOKEN_REGEX)) {
             return new ExtractionResult(null,
                     ResponseUtils.validationError(
-                            "clientToken must be between 1 and " + Constants.CLIENT_TOKEN_MAX_LENGTH + " characters.",
+                            "clientToken must be 1 to " + Constants.CLIENT_TOKEN_MAX_LENGTH
+                                    + " printable non-whitespace ASCII characters.",
                             mapper));
         }
 
-        String requestHash = computeCanonicalSha256(root);
+        String requestHash = computeCanonicalRequestHash(queryParams, root);
         String tokenKey = buildTokenKey(callerId, httpMethod.toUpperCase(), normalizedPath, clientToken);
         return new ExtractionResult(new TokenContext(clientToken, requestHash, tokenKey), null);
     }
@@ -164,10 +179,16 @@ public class IdempotencyManager {
         return safeCaller + "#" + httpMethod + "#" + safePath + "#" + clientToken;
     }
 
-    String computeCanonicalSha256(JsonNode node) {
+    String computeCanonicalRequestHash(Map<String, String> queryParams, JsonNode bodyNode) {
         try {
-            Object normalized = normalizeNode(node);
-            String canonicalJson = canonicalMapper.writeValueAsString(normalized);
+            Map<String, Object> envelope = new TreeMap<>();
+            if (queryParams != null && !queryParams.isEmpty()) {
+                envelope.put("query", new TreeMap<>(queryParams));
+            }
+            if (bodyNode != null) {
+                envelope.put("body", normalizeNode(bodyNode));
+            }
+            String canonicalJson = canonicalMapper.writeValueAsString(envelope);
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(canonicalJson.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(hash);

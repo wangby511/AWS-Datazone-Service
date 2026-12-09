@@ -551,11 +551,11 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             }
         }
 
-        // Protocol-level clientToken idempotency interception for mutating requests (POST/PUT/PATCH)
+        // Protocol-level clientToken idempotency interception for mutating requests (POST/PUT/PATCH/DELETE)
         String callerId = CallerContextUtils.resolveCallerId(request);
         String scopePath = buildIdempotencyScopePath(normalizedPath, pathParams);
         IdempotencyManager.ExtractionResult extraction = idempotencyManager.extractAndValidate(
-                callerId, httpMethod, scopePath, request.getBody(), objectMapper);
+                callerId, httpMethod, scopePath, request.getQueryStringParameters(), request.getBody(), objectMapper);
         if (extraction.validationError() != null) {
             return new DispatchOutcome(extraction.validationError(), false);
         }
