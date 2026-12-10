@@ -22,6 +22,9 @@ public class Constants {
     public static final String GSI_BY_ASSET = "by-asset";
 
     public static final String CALLER_USER_HEADER = "x-datazone-user-id";
+    public static final String AUTH_MODE_ENV = "AUTH_MODE";
+    public static final String AUTH_MODE_HYBRID = "HYBRID";
+    public static final String AUTH_MODE_SIGV4_STRICT = "SIGV4_STRICT";
     public static final String REQUEST_ID_HEADER = "x-amzn-RequestId";
     public static final String ERROR_TYPE_HEADER = "x-amzn-ErrorType";
     public static final String DEFAULT_SYSTEM_CALLER = "SYSTEM";
@@ -32,6 +35,8 @@ public class Constants {
     public static final String MANAGED_TYPE_PREFIX = "amazon.datazone.";
 
     public static final String IAM_ROLE_ARN_REGEX = "^arn:aws[^:]*:iam::\\d{12}:(role|role/service-role)/[\\w+=,.@-]*$";
+    public static final String STS_ASSUMED_ROLE_ARN_REGEX = "^arn:(aws[a-z-]*):sts::(\\d{12}):assumed-role/([^/]+)/(.+)$";
+    public static final String IAM_PRINCIPAL_ARN_REGEX = "^arn:(aws[a-z-]*):iam::(\\d{12}):(user|role|root)(/.*)?$";
     public static final String AWS_ACCOUNT_ID_REGEX = "^\\d{12}$";
     public static final String AWS_REGION_REGEX = "^[a-z]{2}-[a-z]{4,10}-\\d$";
     public static final String ID_CHAR_POOL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";

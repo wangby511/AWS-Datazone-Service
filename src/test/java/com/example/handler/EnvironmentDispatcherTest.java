@@ -47,6 +47,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -521,6 +522,16 @@ class EnvironmentDispatcherTest {
 
         ObjectMapper mapper = EnvironmentDispatcher.createDefaultObjectMapper();
         JsonNode root = mapper.readTree(Files.readString(openApiPath));
+
+        // Verify Smithy @sigv4 generated API Gateway awsSigv4 securityScheme and top-level security requirement
+        JsonNode sigV4Scheme = root.path("components").path("securitySchemes").path("aws.auth.sigv4");
+        assertFalse(sigV4Scheme.isMissingNode(), "OpenAPI spec must define aws.auth.sigv4 securityScheme");
+        assertEquals("awsSigv4", sigV4Scheme.path("x-amazon-apigateway-authtype").asText());
+        assertTrue(root.path("security").isArray() && root.path("security").size() >= 1,
+                "OpenAPI spec must enforce top-level aws.auth.sigv4 security");
+        assertTrue(root.path("security").get(0).has("aws.auth.sigv4"),
+                "Top-level security must require aws.auth.sigv4");
+
         JsonNode pathsNode = root.get("paths");
         assertNotNull(pathsNode, "OpenAPI spec must contain paths");
 
@@ -531,10 +542,12 @@ class EnvironmentDispatcherTest {
             String uri = pathEntry.getKey();
             JsonNode methodsNode = pathEntry.getValue();
 
-            // Every path must have an auto-generated CORS OPTIONS mock integration from Smithy @cors
+            // Every path must have an auto-generated unauthenticated CORS OPTIONS mock integration from Smithy @cors
             JsonNode optionsNode = methodsNode.get("options");
             assertNotNull(optionsNode, "Expected auto-generated CORS OPTIONS method on " + uri);
             assertEquals("mock", optionsNode.path("x-amazon-apigateway-integration").path("type").asText());
+            assertTrue(optionsNode.path("security").isArray() && optionsNode.path("security").isEmpty(),
+                    "CORS OPTIONS preflight must remain unauthenticated (security: []) on " + uri);
 
             Iterator<Map.Entry<String, JsonNode>> methodFields = methodsNode.fields();
             while (methodFields.hasNext()) {

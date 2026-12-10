@@ -43,6 +43,8 @@ import com.example.model.SubscriptionTarget;
 import com.example.model.UserProfile;
 import com.example.utils.AuthorizationUtils;
 import com.example.utils.CallerContextUtils;
+import com.example.utils.CallerContextUtils.AuthMode;
+import com.example.utils.CallerContextUtils.CallerIdentity;
 import com.example.utils.IdempotencyManager;
 import com.example.utils.ResponseUtils;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -63,6 +65,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
     private final ObjectMapper objectMapper;
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final IdempotencyManager idempotencyManager;
+    private final AuthMode authMode;
 
     public EnvironmentDispatcher() {
         DynamoDbClient ddb = DynamoDbClient.builder().build();
@@ -117,6 +120,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
 
         this.userProfileTable = userProfileTable;
         this.idempotencyManager = new IdempotencyManager(idempotencyTable);
+        this.authMode = CallerContextUtils.resolveConfiguredAuthMode();
 
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
@@ -177,9 +181,41 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<AssetFilter> assetFilterTable,
             DynamoDbTable<IdempotencyRecord> idempotencyTable,
             ObjectMapper objectMapper) {
+        this(domainTable, projTable, envProfileTable, environmentTable, assetTable,
+                dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
+                subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
+                domainUnitTable, formTypeTable, assetTypeTable, glossaryTable, glossaryTermTable,
+                dataProductTable, assetFilterTable, idempotencyTable, AuthMode.HYBRID, objectMapper);
+    }
+
+    public EnvironmentDispatcher(
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projTable,
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<DataSourceRun> dataSourceRunTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<ProjectMembership> projectMembershipTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
+            DynamoDbTable<FormType> formTypeTable,
+            DynamoDbTable<AssetType> assetTypeTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<AssetFilter> assetFilterTable,
+            DynamoDbTable<IdempotencyRecord> idempotencyTable,
+            AuthMode authMode,
+            ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
         this.userProfileTable = userProfileTable;
         this.idempotencyManager = new IdempotencyManager(idempotencyTable);
+        this.authMode = (authMode != null) ? authMode : AuthMode.HYBRID;
         registerHandlers(domainTable, projTable, envProfileTable, environmentTable, assetTable,
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
                 subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
@@ -521,9 +557,10 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             response = ResponseUtils.internalError("Unhandled server error: " + t.getMessage(), objectMapper);
         }
 
+        CallerIdentity callerIdentity = CallerContextUtils.resolveCallerIdentity(request, authMode);
         ResponseUtils.withRequestId(response, requestId);
         logAccessEvent(context, requestId, httpMethod, displayPath,
-                CallerContextUtils.resolveCallerId(request), response, idempotentReplay, startNanos);
+                callerIdentity, response, idempotentReplay, startNanos);
         return response;
     }
 
@@ -541,18 +578,28 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                     false);
         }
 
+        // Resolve verified caller identity (IAM SigV4 requestContext.identity.userArn always takes precedence)
+        CallerIdentity identity = CallerContextUtils.resolveCallerIdentity(request, authMode);
+        if (authMode == AuthMode.SIGV4_STRICT && !identity.isVerifiedSigV4()) {
+            return new DispatchOutcome(
+                    ResponseUtils.accessDeniedError(
+                            "Access denied: valid AWS IAM SigV4 caller identity (requestContext.identity.userArn) is required.",
+                            objectMapper),
+                    false);
+        }
+
         // Domain-level caller status gate: block DEACTIVATED / NOT_ASSIGNED callers across all domain-scoped APIs
         Map<String, String> pathParams = request.getPathParameters();
         String domainId = (pathParams != null) ? pathParams.get("domainIdentifier") : null;
         if (domainId != null && !domainId.isBlank()) {
-            String inactiveErr = AuthorizationUtils.checkActiveCallerProfile(request, domainId, userProfileTable);
+            String inactiveErr = AuthorizationUtils.checkActiveCallerProfile(identity, domainId, userProfileTable);
             if (inactiveErr != null) {
                 return new DispatchOutcome(ResponseUtils.accessDeniedError(inactiveErr, objectMapper), false);
             }
         }
 
         // Protocol-level clientToken idempotency interception for mutating requests (POST/PUT/PATCH/DELETE)
-        String callerId = CallerContextUtils.resolveCallerId(request);
+        String callerId = identity.principalId();
         String scopePath = buildIdempotencyScopePath(normalizedPath, pathParams);
         IdempotencyManager.ExtractionResult extraction = idempotencyManager.extractAndValidate(
                 callerId, httpMethod, scopePath, request.getQueryStringParameters(), request.getBody(), objectMapper);
@@ -596,7 +643,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             String requestId,
             String httpMethod,
             String path,
-            String callerId,
+            CallerIdentity identity,
             APIGatewayProxyResponseEvent response,
             boolean idempotentReplay,
             long startNanos) {
@@ -608,7 +655,14 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             event.put("requestId", requestId);
             event.put("httpMethod", httpMethod);
             event.put("path", path);
-            event.put("caller", callerId);
+            event.put("caller", identity != null ? identity.principalId() : null);
+            event.put("authSource", identity != null ? identity.authSource().name() : null);
+            if (identity != null && identity.accountId() != null) {
+                event.put("callerAccountId", identity.accountId());
+            }
+            if (identity != null && identity.canonicalRoleArn() != null) {
+                event.put("canonicalRoleArn", identity.canonicalRoleArn());
+            }
             event.put("statusCode", response != null ? response.getStatusCode() : null);
             event.put("idempotentReplay", idempotentReplay);
             event.put("durationMs", (System.nanoTime() - startNanos) / 1_000_000L);

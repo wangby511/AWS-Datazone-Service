@@ -8,6 +8,7 @@ import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.UserDesignation;
 import com.example.model.StatusEnums.UserProfileStatus;
 import com.example.model.UserProfile;
+import com.example.utils.CallerContextUtils.CallerIdentity;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 import software.amazon.awssdk.enhanced.dynamodb.Key;
 import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
@@ -35,8 +36,9 @@ public class AuthorizationUtils {
     private AuthorizationUtils() {}
 
     /**
-     * Resolves a UserProfile within a domain by either its generated {@code id} or raw {@code userIdentifier}
-     * (IAM ARN / SSO username) via GSI {@code by-user-key}.
+     * Resolves a UserProfile within a domain by its generated {@code id}, raw {@code userIdentifier}
+     * (IAM User/Role ARN or SSO username), or normalized IAM Role ARN when given an STS {@code assumed-role} ARN.
+     * When a matched IAM Role profile pins a specific {@code sessionName}, the caller's STS session name must match.
      */
     public static UserProfile resolveUserProfile(
             DynamoDbTable<UserProfile> userProfileTable,
@@ -49,6 +51,32 @@ public class AuthorizationUtils {
         if (byId != null && domainId.equals(byId.getDomainId())) {
             return byId;
         }
+        UserProfile byExactKey = lookupByUserKey(userProfileTable, domainId, userIdentifier);
+        if (byExactKey != null) {
+            return byExactKey;
+        }
+
+        // STS assumed-role ARN fallback: map arn:aws:sts::<acct>:assumed-role/<role>/<session> -> arn:aws:iam::<acct>:role/<role>
+        String canonicalRoleArn = CallerContextUtils.normalizeAssumedRoleArn(userIdentifier);
+        if (canonicalRoleArn != null) {
+            UserProfile byRoleArn = lookupByUserKey(userProfileTable, domainId, canonicalRoleArn);
+            if (byRoleArn != null) {
+                String pinnedSession = (byRoleArn.getDetails() != null && byRoleArn.getDetails().getIam() != null)
+                        ? byRoleArn.getDetails().getIam().getSessionName()
+                        : null;
+                String callerSession = CallerContextUtils.extractSessionName(userIdentifier);
+                if (pinnedSession == null || pinnedSession.isBlank() || pinnedSession.equals(callerSession)) {
+                    return byRoleArn;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static UserProfile lookupByUserKey(
+            DynamoDbTable<UserProfile> userProfileTable,
+            String domainId,
+            String userIdentifier) {
         String userKey = IdUtils.buildUserKey(domainId, userIdentifier);
         QueryEnhancedRequest req = QueryEnhancedRequest.builder()
                 .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(userKey).build()))
@@ -91,12 +119,19 @@ public class AuthorizationUtils {
             APIGatewayProxyRequestEvent request,
             String domainId,
             DynamoDbTable<UserProfile> userProfileTable) {
-        if (CallerContextUtils.isSystemCaller(request) || userProfileTable == null
+        CallerIdentity identity = CallerContextUtils.resolveCallerIdentity(request);
+        return checkActiveCallerProfile(identity, domainId, userProfileTable);
+    }
+
+    public static String checkActiveCallerProfile(
+            CallerIdentity identity,
+            String domainId,
+            DynamoDbTable<UserProfile> userProfileTable) {
+        if (identity == null || identity.isSystem() || userProfileTable == null
                 || domainId == null || domainId.isBlank()) {
             return null;
         }
-        String caller = CallerContextUtils.resolveExplicitCaller(request);
-        UserProfile profile = resolveUserProfile(userProfileTable, domainId, caller);
+        UserProfile profile = resolveUserProfile(userProfileTable, domainId, identity.principalId());
         if (isProfileInactive(profile)) {
             return "Access denied: caller user profile is " + profile.getStatus() + ".";
         }
@@ -105,7 +140,8 @@ public class AuthorizationUtils {
 
     /**
      * Checks whether the request caller holds one of the {@code allowedDesignations} on {@code projectId}.
-     * Returns {@code null} if authorized (or SYSTEM caller), or an error message string if denied (403).
+     * Resolves IAM User ARNs, IAM Role ARNs, and STS Assumed-Role ARNs through {@code UserProfile} to
+     * {@code ProjectMembership}. Returns {@code null} if authorized (or SYSTEM caller), or an error string if denied (403).
      */
     public static String checkProjectPermission(
             APIGatewayProxyRequestEvent request,
@@ -114,28 +150,41 @@ public class AuthorizationUtils {
             Set<UserDesignation> allowedDesignations,
             DynamoDbTable<UserProfile> userProfileTable,
             DynamoDbTable<ProjectMembership> membershipTable) {
-        if (CallerContextUtils.isSystemCaller(request) || membershipTable == null) {
+        CallerIdentity identity = CallerContextUtils.resolveCallerIdentity(request);
+        if (identity.isSystem() || membershipTable == null) {
             return null;
         }
-        String caller = CallerContextUtils.resolveExplicitCaller(request);
-        String resolvedUserId = caller;
+        String caller = identity.principalId();
+        List<String> memberIdCandidates = new ArrayList<>();
         if (userProfileTable != null) {
             UserProfile profile = resolveUserProfile(userProfileTable, domainId, caller);
             if (profile != null) {
                 if (isProfileInactive(profile)) {
                     return "Caller user profile is " + profile.getStatus() + ".";
                 }
-                resolvedUserId = profile.getId();
+                memberIdCandidates.add(profile.getId());
+            }
+        }
+        for (String candidate : identity.lookupCandidates()) {
+            if (!memberIdCandidates.contains(candidate)) {
+                memberIdCandidates.add(candidate);
             }
         }
 
-        String memberKey = IdUtils.buildMemberKey(resolvedUserId, null);
-        ProjectMembership membership = membershipTable.getItem(Key.builder()
-                .partitionValue(projectId)
-                .sortValue(memberKey)
-                .build());
+        ProjectMembership membership = null;
+        for (String memberId : memberIdCandidates) {
+            String memberKey = IdUtils.buildMemberKey(memberId, null);
+            ProjectMembership found = membershipTable.getItem(Key.builder()
+                    .partitionValue(projectId)
+                    .sortValue(memberKey)
+                    .build());
+            if (found != null && domainId.equals(found.getDomainId())) {
+                membership = found;
+                break;
+            }
+        }
 
-        if (membership == null || !domainId.equals(membership.getDomainId())) {
+        if (membership == null) {
             return "Access denied: caller '" + caller + "' is not a member of project '" + projectId + "'.";
         }
         if (membership.getDesignation() == null || !allowedDesignations.contains(membership.getDesignation())) {
@@ -156,18 +205,24 @@ public class AuthorizationUtils {
             DomainUnit targetUnit,
             DynamoDbTable<DomainUnit> domainUnitTable,
             DynamoDbTable<UserProfile> userProfileTable) {
-        if (CallerContextUtils.isSystemCaller(request) || targetUnit == null) {
+        CallerIdentity identity = CallerContextUtils.resolveCallerIdentity(request);
+        if (identity.isSystem() || targetUnit == null) {
             return null;
         }
-        String caller = CallerContextUtils.resolveExplicitCaller(request);
-        String resolvedUserId = caller;
+        String caller = identity.principalId();
+        List<String> callerOwnerIds = new ArrayList<>();
         if (userProfileTable != null) {
             UserProfile profile = resolveUserProfile(userProfileTable, domainId, caller);
             if (profile != null) {
                 if (isProfileInactive(profile)) {
                     return "Caller user profile is " + profile.getStatus() + ".";
                 }
-                resolvedUserId = profile.getId();
+                callerOwnerIds.add(profile.getId());
+            }
+        }
+        for (String candidate : identity.lookupCandidates()) {
+            if (!callerOwnerIds.contains(candidate)) {
+                callerOwnerIds.add(candidate);
             }
         }
 
@@ -189,7 +244,7 @@ public class AuthorizationUtils {
                 for (DomainUnitOwnerProperties owner : unit.getOwners()) {
                     if (owner.getUser() != null && owner.getUser().getUserId() != null) {
                         String ownerId = owner.getUser().getUserId();
-                        if (ownerId.equals(resolvedUserId) || ownerId.equals(caller)) {
+                        if (callerOwnerIds.contains(ownerId)) {
                             return null;
                         }
                     }

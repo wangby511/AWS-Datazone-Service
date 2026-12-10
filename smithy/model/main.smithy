@@ -4,11 +4,13 @@ namespace com.example.datazone
 
 use aws.api#service
 use aws.apigateway#integration
+use aws.auth#sigv4
 use aws.protocols#restJson1
 
 /// Simulated Amazon DataZone Control Plane & Catalog Service modeled in Smithy 2.0 (restJson1).
 /// Single source of truth driving API Gateway OpenAPI generation (SpecRestApi) and backend route parity checks.
-@service(sdkId: "DataZone")
+@service(sdkId: "DataZone", arnNamespace: "datazone")
+@sigv4(name: "datazone")
 @restJson1
 @cors(
     origin: "*",

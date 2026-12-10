@@ -97,10 +97,11 @@ public class CreateDomain implements RouteHandler {
 
             // Auto-provision the root DomainUnit record matching domain.rootDomainUnitId
             if (domainUnitTable != null) {
-                List<DomainUnitOwnerProperties> rootOwners = CallerContextUtils.isSystemCaller(request)
+                CallerContextUtils.CallerIdentity callerIdentity = CallerContextUtils.resolveCallerIdentity(request);
+                List<DomainUnitOwnerProperties> rootOwners = callerIdentity.isSystem()
                         ? Collections.emptyList()
                         : List.of(DomainUnitOwnerProperties.builder()
-                                .user(DomainUnitUserProperties.builder().userId(caller).build())
+                                .user(DomainUnitUserProperties.builder().userId(callerIdentity.stablePrincipalId()).build())
                                 .build());
 
                 DomainUnit rootUnit = DomainUnit.builder()
