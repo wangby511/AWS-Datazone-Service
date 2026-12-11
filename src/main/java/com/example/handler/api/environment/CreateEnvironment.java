@@ -6,16 +6,19 @@ import com.example.constant.Constants;
 import com.example.dto.CreateEnvironmentRequest;
 import com.example.dto.EnvironmentParameter;
 import com.example.handler.api.RouteHandler;
+import com.example.model.AsyncTaskMessage;
 import com.example.model.CustomParameter;
 import com.example.model.Domain;
 import com.example.model.Environment;
 import com.example.model.EnvironmentProfile;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
+import com.example.model.StatusEnums.AsyncTaskType;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.EnvironmentStatus;
 import com.example.model.StatusEnums.ProjectStatus;
 import com.example.model.UserProfile;
+import com.example.utils.AsyncTaskPublisher;
 import com.example.utils.AuthorizationUtils;
 import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
@@ -42,6 +45,7 @@ public class CreateEnvironment implements RouteHandler {
     private final DynamoDbTable<EnvironmentProfile> envProfileTable;
     private final DynamoDbTable<ProjectMembership> membershipTable;
     private final DynamoDbTable<UserProfile> userProfileTable;
+    private final AsyncTaskPublisher asyncTaskPublisher;
     private final ObjectMapper mapper;
 
     public CreateEnvironment(
@@ -50,7 +54,7 @@ public class CreateEnvironment implements RouteHandler {
             DynamoDbTable<Project> projectTable,
             DynamoDbTable<EnvironmentProfile> envProfileTable,
             ObjectMapper mapper) {
-        this(environmentTable, domainTable, projectTable, envProfileTable, null, null, mapper);
+        this(environmentTable, domainTable, projectTable, envProfileTable, null, null, null, mapper);
     }
 
     public CreateEnvironment(
@@ -61,12 +65,25 @@ public class CreateEnvironment implements RouteHandler {
             DynamoDbTable<ProjectMembership> membershipTable,
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
+        this(environmentTable, domainTable, projectTable, envProfileTable, membershipTable, userProfileTable, null, mapper);
+    }
+
+    public CreateEnvironment(
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            AsyncTaskPublisher asyncTaskPublisher,
+            ObjectMapper mapper) {
         this.environmentTable = environmentTable;
         this.domainTable = domainTable;
         this.projectTable = projectTable;
         this.envProfileTable = envProfileTable;
         this.membershipTable = membershipTable;
         this.userProfileTable = userProfileTable;
+        this.asyncTaskPublisher = asyncTaskPublisher;
         this.mapper = mapper;
     }
 
@@ -189,6 +206,8 @@ public class CreateEnvironment implements RouteHandler {
                     reqBody.getUserParameters(),
                     profile != null ? profile.getUserParameters() : null);
 
+            boolean asyncMode = asyncTaskPublisher != null && asyncTaskPublisher.isAsyncEnabled();
+            String caller = CallerContextUtils.resolveCallerId(request);
             Environment environment = Environment.builder()
                     .id(IdUtils.generateEnvironmentId())
                     .domainId(domainIdentifier)
@@ -202,15 +221,26 @@ public class CreateEnvironment implements RouteHandler {
                     .awsAccountId(awsAccountId)
                     .awsAccountRegion(awsAccountRegion)
                     .provider(Constants.DEFAULT_ENVIRONMENT_PROVIDER)
-                    .status(EnvironmentStatus.ACTIVE)
+                    .status(asyncMode ? EnvironmentStatus.CREATING : EnvironmentStatus.ACTIVE)
                     .glossaryTerms(reqBody.getGlossaryTerms())
                     .userParameters(mappedParams)
                     .createdAt(now)
-                    .createdBy(CallerContextUtils.resolveCallerId(request))
+                    .createdBy(caller)
                     .updatedAt(now)
                     .build();
 
             environmentTable.putItem(environment);
+
+            if (asyncMode) {
+                asyncTaskPublisher.publish(AsyncTaskMessage.builder()
+                        .taskType(AsyncTaskType.PROVISION_ENVIRONMENT)
+                        .domainId(domainIdentifier)
+                        .resourceId(environment.getId())
+                        .projectId(environment.getProjectId())
+                        .initiatedBy(caller)
+                        .enqueuedAt(now)
+                        .build());
+            }
 
             return ResponseUtils.json(201, environment, mapper);
         } catch (Exception e) {

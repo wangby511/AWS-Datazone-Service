@@ -4,6 +4,7 @@ import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.RequestHandler;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.example.constant.Constants;
 import com.example.handler.api.RouteHandler;
 import com.example.handler.api.asset.*;
 import com.example.handler.api.assetfilter.*;
@@ -17,6 +18,7 @@ import com.example.handler.api.environmentprofile.*;
 import com.example.handler.api.formtype.*;
 import com.example.handler.api.glossary.*;
 import com.example.handler.api.membership.*;
+import com.example.handler.api.notification.*;
 import com.example.handler.api.project.*;
 import com.example.handler.api.subscription.*;
 import com.example.handler.api.userprofile.*;
@@ -34,6 +36,7 @@ import com.example.model.FormType;
 import com.example.model.Glossary;
 import com.example.model.GlossaryTerm;
 import com.example.model.IdempotencyRecord;
+import com.example.model.Notification;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.Subscription;
@@ -41,6 +44,7 @@ import com.example.model.SubscriptionGrant;
 import com.example.model.SubscriptionRequest;
 import com.example.model.SubscriptionTarget;
 import com.example.model.UserProfile;
+import com.example.utils.AsyncTaskPublisher;
 import com.example.utils.AuthorizationUtils;
 import com.example.utils.CallerContextUtils;
 import com.example.utils.CallerContextUtils.AuthMode;
@@ -54,6 +58,7 @@ import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.sqs.SqsClient;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -118,6 +123,16 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 ? enhancedClient.table(idempotencyTableName, TableSchema.fromBean(IdempotencyRecord.class))
                 : null;
 
+        String notificationTableName = System.getenv(Constants.NOTIFICATION_TABLE_ENV);
+        DynamoDbTable<Notification> notificationTable = (notificationTableName != null && !notificationTableName.isBlank())
+                ? enhancedClient.table(notificationTableName, TableSchema.fromBean(Notification.class))
+                : null;
+
+        String asyncQueueUrl = System.getenv(Constants.ASYNC_TASK_QUEUE_URL_ENV);
+        AsyncTaskPublisher asyncTaskPublisher = (asyncQueueUrl != null && !asyncQueueUrl.isBlank())
+                ? new AsyncTaskPublisher.SqsAsyncTaskPublisher(SqsClient.builder().build(), asyncQueueUrl, this.objectMapper)
+                : AsyncTaskPublisher.disabled();
+
         this.userProfileTable = userProfileTable;
         this.idempotencyManager = new IdempotencyManager(idempotencyTable);
         this.authMode = CallerContextUtils.resolveConfiguredAuthMode();
@@ -126,7 +141,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
                 subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
                 domainUnitTable, formTypeTable, assetTypeTable, glossaryTable, glossaryTermTable,
-                dataProductTable, assetFilterTable, objectMapper);
+                dataProductTable, assetFilterTable, notificationTable, asyncTaskPublisher, objectMapper);
     }
 
     public EnvironmentDispatcher(
@@ -212,6 +227,40 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<IdempotencyRecord> idempotencyTable,
             AuthMode authMode,
             ObjectMapper objectMapper) {
+        this(domainTable, projTable, envProfileTable, environmentTable, assetTable,
+                dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
+                subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
+                domainUnitTable, formTypeTable, assetTypeTable, glossaryTable, glossaryTermTable,
+                dataProductTable, assetFilterTable, idempotencyTable, null, AsyncTaskPublisher.disabled(),
+                authMode, objectMapper);
+    }
+
+    public EnvironmentDispatcher(
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projTable,
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<DataSourceRun> dataSourceRunTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<ProjectMembership> projectMembershipTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
+            DynamoDbTable<FormType> formTypeTable,
+            DynamoDbTable<AssetType> assetTypeTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<AssetFilter> assetFilterTable,
+            DynamoDbTable<IdempotencyRecord> idempotencyTable,
+            DynamoDbTable<Notification> notificationTable,
+            AsyncTaskPublisher asyncTaskPublisher,
+            AuthMode authMode,
+            ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
         this.userProfileTable = userProfileTable;
         this.idempotencyManager = new IdempotencyManager(idempotencyTable);
@@ -220,7 +269,9 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
                 subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
                 domainUnitTable, formTypeTable, assetTypeTable, glossaryTable, glossaryTermTable,
-                dataProductTable, assetFilterTable, objectMapper);
+                dataProductTable, assetFilterTable, notificationTable,
+                (asyncTaskPublisher != null) ? asyncTaskPublisher : AsyncTaskPublisher.disabled(),
+                objectMapper);
     }
 
     public static ObjectMapper createDefaultObjectMapper() {
@@ -259,6 +310,8 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
             DynamoDbTable<GlossaryTerm> glossaryTermTable,
             DynamoDbTable<DataProduct> dataProductTable,
             DynamoDbTable<AssetFilter> assetFilterTable,
+            DynamoDbTable<Notification> notificationTable,
+            AsyncTaskPublisher asyncTaskPublisher,
             ObjectMapper mapper) {
 
         // Domain API (/v2/domains)
@@ -271,7 +324,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                         dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
                         subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
                         domainUnitTable, formTypeTable, assetTypeTable, glossaryTable, glossaryTermTable,
-                        dataProductTable, assetFilterTable, mapper));
+                        dataProductTable, assetFilterTable, notificationTable, mapper));
 
         // Project & ProjectMembership API
         register("/v2/domains/{domainIdentifier}/projects", "POST",
@@ -339,7 +392,8 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
 
         // Environment & SubscriptionTarget API
         register("/v2/domains/{domainIdentifier}/environments", "POST",
-                new CreateEnvironment(environmentTable, domainTable, projTable, envProfileTable, projectMembershipTable, userProfileTable, mapper));
+                new CreateEnvironment(environmentTable, domainTable, projTable, envProfileTable,
+                        projectMembershipTable, userProfileTable, asyncTaskPublisher, mapper));
         register("/v2/domains/{domainIdentifier}/environments", "GET",
                 new ListEnvironments(environmentTable, domainTable, mapper));
         register("/v2/domains/{domainIdentifier}/environments/{identifier}", "GET",
@@ -466,7 +520,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 new DeleteDataSource(dataSourceTable, dataSourceRunTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/data-sources/{identifier}/runs", "POST",
                 new StartDataSourceRun(dataSourceTable, dataSourceRunTable, assetTable, domainTable,
-                        projectMembershipTable, userProfileTable, mapper));
+                        projectMembershipTable, userProfileTable, asyncTaskPublisher, mapper));
         register("/v2/domains/{domainIdentifier}/data-sources/{identifier}/runs", "GET",
                 new ListDataSourceRuns(dataSourceRunTable, dataSourceTable, mapper));
         register("/v2/domains/{domainIdentifier}/data-source-runs/{identifier}", "GET",
@@ -487,7 +541,7 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
         register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}/accept", "PUT",
                 new AcceptSubscriptionRequest(subscriptionRequestTable, subscriptionTable, subscriptionTargetTable,
                         subscriptionGrantTable, assetTable, domainTable, projTable, projectMembershipTable,
-                        userProfileTable, dataProductTable, assetFilterTable, mapper));
+                        userProfileTable, dataProductTable, assetFilterTable, asyncTaskPublisher, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-requests/{identifier}/reject", "PUT",
                 new RejectSubscriptionRequest(subscriptionRequestTable, projectMembershipTable, userProfileTable, mapper));
 
@@ -510,6 +564,10 @@ public class EnvironmentDispatcher implements RequestHandler<APIGatewayProxyRequ
                 new DeleteSubscriptionGrant(subscriptionGrantTable, environmentTable, projectMembershipTable, userProfileTable, mapper));
         register("/v2/domains/{domainIdentifier}/subscription-grants/{identifier}/status/{assetIdentifier}", "PATCH",
                 new UpdateSubscriptionGrantStatus(subscriptionGrantTable, environmentTable, projectMembershipTable, userProfileTable, mapper));
+
+        // Notification API (/v2/domains/{domainIdentifier}/notifications)
+        register("/v2/domains/{domainIdentifier}/notifications", "GET",
+                new ListNotifications(notificationTable, domainTable, mapper));
     }
 
     @Override

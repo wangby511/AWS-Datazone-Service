@@ -18,6 +18,7 @@ import com.example.model.FormType;
 import com.example.model.Glossary;
 import com.example.model.GlossaryTerm;
 import com.example.model.IdempotencyRecord;
+import com.example.model.Notification;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -99,6 +100,8 @@ class EnvironmentDispatcherTest {
     private DynamoDbTable<AssetFilter> mockAssetFilterTable;
     @Mock
     private DynamoDbTable<IdempotencyRecord> mockIdempotencyTable;
+    @Mock
+    private DynamoDbTable<Notification> mockNotificationTable;
 
     private EnvironmentDispatcher createDispatcher() {
         return new EnvironmentDispatcher(
@@ -107,12 +110,14 @@ class EnvironmentDispatcherTest {
                 mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
                 mockUserProfileTable, mockProjectMembershipTable, mockDomainUnitTable,
                 mockFormTypeTable, mockAssetTypeTable, mockGlossaryTable, mockGlossaryTermTable,
-                mockDataProductTable, mockAssetFilterTable, mockIdempotencyTable,
+                mockDataProductTable, mockAssetFilterTable, mockIdempotencyTable, mockNotificationTable,
+                com.example.utils.AsyncTaskPublisher.disabled(),
+                com.example.utils.CallerContextUtils.AuthMode.HYBRID,
                 EnvironmentDispatcher.createDefaultObjectMapper());
     }
 
     @Test
-    void testDynamoDbBeanTableSchemasForAll21Tables() {
+    void testDynamoDbBeanTableSchemasForAll22Tables() {
         TableSchema<Domain> domainSchema = TableSchema.fromBean(Domain.class);
         assertEquals("id", domainSchema.tableMetadata().primaryPartitionKey());
 
@@ -219,6 +224,10 @@ class EnvironmentDispatcherTest {
 
         TableSchema<IdempotencyRecord> idempotencySchema = TableSchema.fromBean(IdempotencyRecord.class);
         assertEquals("tokenKey", idempotencySchema.tableMetadata().primaryPartitionKey());
+
+        TableSchema<Notification> notificationSchema = TableSchema.fromBean(Notification.class);
+        assertEquals("id", notificationSchema.tableMetadata().primaryPartitionKey());
+        assertEquals("domainIdentifier", notificationSchema.tableMetadata().indexPartitionKey(Constants.GSI_BY_DOMAIN));
     }
 
     @Test
@@ -292,7 +301,7 @@ class EnvironmentDispatcherTest {
     }
 
     @Test
-    void testProxyIntegrationExtractsPathParamsAndMatchesAll96Routes() {
+    void testProxyIntegrationExtractsPathParamsAndMatchesAll97Routes() {
         String domainId = "dzd-123456789012345678901234567890123456";
         String projId = "proj-123";
         String profId = "prof-123";
@@ -317,9 +326,9 @@ class EnvironmentDispatcherTest {
         EnvironmentDispatcher dispatcher = createDispatcher();
 
         RouteRouter router = dispatcher.getRouter();
-        assertEquals(96, router.getRegisteredRouteCount());
+        assertEquals(97, router.getRegisteredRouteCount());
 
-        // Verify every single one of the 96 routes resolves dynamically with exact HTTP method & path params
+        // Verify every single one of the 97 routes resolves dynamically with exact HTTP method & path params
         record Case(String method, String path, Map<String, String> expectedParams) {}
         List<Case> allCases = List.of(
                 // Domain (5)
@@ -441,9 +450,11 @@ class EnvironmentDispatcherTest {
                 new Case("PATCH", "/v2/domains/" + domainId + "/assets/" + assetId + "/filters/" + filterId,
                         Map.of("domainIdentifier", domainId, "assetIdentifier", assetId, "identifier", filterId)),
                 new Case("DELETE", "/v2/domains/" + domainId + "/assets/" + assetId + "/filters/" + filterId,
-                        Map.of("domainIdentifier", domainId, "assetIdentifier", assetId, "identifier", filterId))
+                        Map.of("domainIdentifier", domainId, "assetIdentifier", assetId, "identifier", filterId)),
+                // Notification (1)
+                new Case("GET", "/v2/domains/" + domainId + "/notifications", Map.of("domainIdentifier", domainId))
         );
-        assertEquals(96, allCases.size());
+        assertEquals(97, allCases.size());
 
         for (Case c : allCases) {
             RouteRouter.RouteMatch match = router.matchPath(c.path());

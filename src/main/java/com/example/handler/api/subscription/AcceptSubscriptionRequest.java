@@ -8,11 +8,13 @@ import com.example.dto.DecisionCommentRequest.AcceptedAssetScope;
 import com.example.handler.api.RouteHandler;
 import com.example.model.Asset;
 import com.example.model.AssetFilter;
+import com.example.model.AsyncTaskMessage;
 import com.example.model.DataProduct;
 import com.example.model.DataProduct.DataProductItem;
 import com.example.model.Domain;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
+import com.example.model.StatusEnums.AsyncTaskType;
 import com.example.model.StatusEnums.DomainStatus;
 import com.example.model.StatusEnums.FilterStatus;
 import com.example.model.StatusEnums.ListingStatus;
@@ -33,6 +35,7 @@ import com.example.model.SubscriptionGrant.SubscribedAsset;
 import com.example.model.SubscriptionRequest;
 import com.example.model.SubscriptionTarget;
 import com.example.model.UserProfile;
+import com.example.utils.AsyncTaskPublisher;
 import com.example.utils.AuthorizationUtils;
 import com.example.utils.CallerContextUtils;
 import com.example.utils.IdUtils;
@@ -61,6 +64,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
     private final DynamoDbTable<UserProfile> userProfileTable;
     private final DynamoDbTable<DataProduct> dataProductTable;
     private final DynamoDbTable<AssetFilter> assetFilterTable;
+    private final AsyncTaskPublisher asyncTaskPublisher;
     private final ObjectMapper mapper;
 
     public AcceptSubscriptionRequest(
@@ -73,7 +77,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             DynamoDbTable<Project> projectTable,
             ObjectMapper mapper) {
         this(requestTable, subscriptionTable, targetTable, grantTable, assetTable,
-                domainTable, projectTable, null, null, null, null, mapper);
+                domainTable, projectTable, null, null, null, null, null, mapper);
     }
 
     public AcceptSubscriptionRequest(
@@ -88,7 +92,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             DynamoDbTable<UserProfile> userProfileTable,
             ObjectMapper mapper) {
         this(requestTable, subscriptionTable, targetTable, grantTable, assetTable,
-                domainTable, projectTable, membershipTable, userProfileTable, null, null, mapper);
+                domainTable, projectTable, membershipTable, userProfileTable, null, null, null, mapper);
     }
 
     public AcceptSubscriptionRequest(
@@ -104,6 +108,25 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             DynamoDbTable<DataProduct> dataProductTable,
             DynamoDbTable<AssetFilter> assetFilterTable,
             ObjectMapper mapper) {
+        this(requestTable, subscriptionTable, targetTable, grantTable, assetTable,
+                domainTable, projectTable, membershipTable, userProfileTable,
+                dataProductTable, assetFilterTable, null, mapper);
+    }
+
+    public AcceptSubscriptionRequest(
+            DynamoDbTable<SubscriptionRequest> requestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionTarget> targetTable,
+            DynamoDbTable<SubscriptionGrant> grantTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<ProjectMembership> membershipTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<AssetFilter> assetFilterTable,
+            AsyncTaskPublisher asyncTaskPublisher,
+            ObjectMapper mapper) {
         this.requestTable = requestTable;
         this.subscriptionTable = subscriptionTable;
         this.targetTable = targetTable;
@@ -115,6 +138,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
         this.userProfileTable = userProfileTable;
         this.dataProductTable = dataProductTable;
         this.assetFilterTable = assetFilterTable;
+        this.asyncTaskPublisher = asyncTaskPublisher;
         this.mapper = mapper;
     }
 
@@ -302,11 +326,11 @@ public class AcceptSubscriptionRequest implements RouteHandler {
 
             subscriptionTable.putItem(subscription);
 
+            String caller = CallerContextUtils.resolveCallerId(request);
             // Auto-create SubscriptionGrants for consumer project's AUTOMATIC SubscriptionTargets whose applicableAssetTypes match
             autoCreateGrants(domainIdentifier, subscriptionId, subReq.getRequesterProjectId(),
-                    subscribedListing, grantableAssets, scopesByAssetId, now);
+                    subscribedListing, grantableAssets, scopesByAssetId, caller, now);
 
-            String caller = CallerContextUtils.resolveCallerId(request);
             // Transition SubscriptionRequest to ACCEPTED and link the created Subscription
             subReq.setStatus(SubscriptionRequestStatus.ACCEPTED);
             subReq.setDecisionComment(reqBody.getDecisionComment());
@@ -330,7 +354,9 @@ public class AcceptSubscriptionRequest implements RouteHandler {
             SubscribedListing subscribedListing,
             List<Asset> grantableAssets,
             Map<String, AssetScope> scopesByAssetId,
+            String initiatedBy,
             String now) {
+        boolean asyncMode = asyncTaskPublisher != null && asyncTaskPublisher.isAsyncEnabled();
         QueryEnhancedRequest byProject = QueryEnhancedRequest.builder()
                 .queryConditional(QueryConditional.keyEqualTo(Key.builder().partitionValue(consumerProjectId).build()))
                 .build();
@@ -346,9 +372,9 @@ public class AcceptSubscriptionRequest implements RouteHandler {
                         matchedAssets.add(SubscribedAsset.builder()
                                 .assetId(asset.getId())
                                 .assetRevision(asset.getRevision())
-                                .status(SubscriptionGrantStatus.GRANTED)
+                                .status(asyncMode ? SubscriptionGrantStatus.GRANT_PENDING : SubscriptionGrantStatus.GRANTED)
                                 .assetScope(scopesByAssetId.get(asset.getId()))
-                                .grantedTimestamp(now)
+                                .grantedTimestamp(asyncMode ? null : now)
                                 .build());
                     }
                 }
@@ -360,7 +386,7 @@ public class AcceptSubscriptionRequest implements RouteHandler {
                             .subscriptionTargetId(target.getId())
                             .environmentId(target.getEnvironmentId())
                             .subscribedListingId(subscribedListing.getId())
-                            .status(SubscriptionGrantOverallStatus.COMPLETED)
+                            .status(asyncMode ? SubscriptionGrantOverallStatus.PENDING : SubscriptionGrantOverallStatus.COMPLETED)
                             .grantedEntity(GrantedEntity.builder()
                                     .listing(ListingRevision.builder()
                                             .id(subscribedListing.getId())
@@ -375,6 +401,18 @@ public class AcceptSubscriptionRequest implements RouteHandler {
                             .build();
 
                     grantTable.putItem(grant);
+
+                    if (asyncMode) {
+                        asyncTaskPublisher.publish(AsyncTaskMessage.builder()
+                                .taskType(AsyncTaskType.PROVISION_SUBSCRIPTION_GRANT)
+                                .domainId(domainId)
+                                .resourceId(grant.getId())
+                                .secondaryResourceId(subscriptionId)
+                                .projectId(consumerProjectId)
+                                .initiatedBy(initiatedBy)
+                                .enqueuedAt(now)
+                                .build());
+                    }
                 }
             }
         }

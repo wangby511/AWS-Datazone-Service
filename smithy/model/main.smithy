@@ -165,6 +165,9 @@ service DataZoneService {
         GetAssetFilter
         UpdateAssetFilter
         DeleteAssetFilter
+
+        // Notification (1)
+        ListNotifications
     ]
     errors: [
         ValidationException

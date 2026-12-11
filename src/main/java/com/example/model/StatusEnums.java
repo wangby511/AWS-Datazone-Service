@@ -286,4 +286,47 @@ public class StatusEnums {
         VALID,
         INVALID
     }
+
+    /**
+     * Notification category (aligned with AWS DataZone NotificationType).
+     */
+    public static enum NotificationType {
+        TASK,
+        EVENT
+    }
+
+    /**
+     * Notification recipient role (aligned with AWS DataZone NotificationRole).
+     */
+    public static enum NotificationRole {
+        PROJECT_OWNER,
+        PROJECT_CONTRIBUTOR,
+        PROJECT_VIEWER,
+        DOMAIN_OWNER,
+        PROJECT_SUBSCRIBER
+    }
+
+    /**
+     * Notification resource type (aligned with AWS DataZone NotificationResourceType).
+     */
+    public static enum NotificationResourceType {
+        PROJECT
+    }
+
+    /**
+     * Actionable notification task status (aligned with AWS DataZone TaskStatus).
+     */
+    public static enum TaskStatus {
+        ACTIVE,
+        INACTIVE
+    }
+
+    /**
+     * Internal SQS control-plane task types processed by AsyncControlPlaneWorker.
+     */
+    public static enum AsyncTaskType {
+        PROVISION_ENVIRONMENT,
+        EXECUTE_DATA_SOURCE_RUN,
+        PROVISION_SUBSCRIPTION_GRANT
+    }
 }

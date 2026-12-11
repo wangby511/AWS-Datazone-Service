@@ -79,6 +79,9 @@ public class Constants {
     public static final int DATA_PRODUCT_ID_LENGTH = 36;
     public static final String ASSET_FILTER_ID_REGEX = "^[a-zA-Z0-9_-]{1,36}$";
     public static final int ASSET_FILTER_ID_LENGTH = 36;
+    public static final int NOTIFICATION_ID_LENGTH = 36;
+    public static final String ASYNC_TASK_QUEUE_URL_ENV = "ASYNC_TASK_QUEUE_URL";
+    public static final String NOTIFICATION_TABLE_ENV = "NOTIFICATION_TABLE_NAME";
     public static final String TYPE_NAME_REGEX = "^[a-zA-Z][a-zA-Z0-9._-]{0,127}$";
     public static final String POSITIVE_INTEGER_REGEX = "^[1-9]\\d*$";
 

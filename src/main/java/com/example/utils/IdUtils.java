@@ -84,6 +84,10 @@ public class IdUtils {
         return generateRandomId(Constants.ASSET_FILTER_ID_LENGTH);
     }
 
+    public static String generateNotificationId() {
+        return generateRandomId(Constants.NOTIFICATION_ID_LENGTH);
+    }
+
     public static String buildTypeKey(String domainId, String typeName) {
         if (typeName == null || typeName.isBlank()) {
             return null;

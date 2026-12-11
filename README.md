@@ -2,10 +2,10 @@
 
 [![Java](https://img.shields.io/badge/Java-17-orange)](https://www.oracle.com/java/)
 [![Build](https://img.shields.io/badge/Build-Maven-blue)](https://maven.apache.org/)
-[![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20DynamoDB-yellow)](https://aws.amazon.com/)
+[![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20DynamoDB%20%7C%20SQS-yellow)](https://aws.amazon.com/)
 
-A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simulates core resource management workflows from the [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html). It provides end-to-end coverage across **multi-tenant RBAC governance, catalog schema & business glossary governance, enterprise packaged consumption (`DataProduct` & `AssetFilter`), and data production-to-consumption workflows**:
-**Domain / DomainUnit / UserProfile → Project / ProjectMembership → FormType / AssetType / Glossary / GlossaryTerm → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / AssetFilter / DataProduct / Listing / Search → SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant** (**96** `/v2` RESTful routes, **21** DynamoDB tables).
+A backend service built on AWS Lambda, Amazon DynamoDB, and Amazon SQS that faithfully simulates core resource management workflows from the [Amazon DataZone API Reference](https://docs.aws.amazon.com/datazone/latest/APIReference/API_Operations.html). It provides end-to-end coverage across **multi-tenant RBAC governance, catalog schema & business glossary governance, enterprise packaged consumption (`DataProduct` & `AssetFilter`), asynchronous control-plane state machines + notifications, and data production-to-consumption workflows**:
+**Domain / DomainUnit / UserProfile → Project / ProjectMembership → FormType / AssetType / Glossary / GlossaryTerm → EnvironmentProfile → Environment → DataSource / DataSourceRun → Asset / AssetFilter / DataProduct / Listing / Search → SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant → Notification** (**97** `/v2` RESTful routes, **22** DynamoDB tables).
 
 ## 📚 Table of Contents
 - [Architecture](#-architecture)
@@ -16,14 +16,17 @@ A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simula
   - [3. Asset / AssetFilter / DataProduct / Listing / Search / FormType / AssetType / Glossary](#3-asset--assetfilter--dataproduct--listing--search--formtype--assettype--glossary-apis)
   - [4. DataSource & DataSourceRun](#4-datasource--datasourcerun-apis)
   - [5. SubscriptionTarget / SubscriptionRequest / Subscription / SubscriptionGrant](#5-subscriptiontarget--subscriptionrequest--subscription--subscriptiongrant-apis)
+  - [6. Asynchronous Control Plane & Notifications](#6-asynchronous-control-plane--notifications)
 - [Developer Guide](#-developer-guide)
 
 ## 🏗 Architecture
 
-* **Contract Layer (Spec-First / Smithy 2.0 + IAM SigV4)**: `smithy/model/*.smithy` defines all 96 DataZone APIs using AWS standard `restJson1`, `@sigv4(name: "datazone")`, `@cors`, and `@aws.apigateway#integration` traits as the single source of truth. Running `mvn clean package` validates the model during `generate-resources` and generates an API Gateway-ready OpenAPI 3.0 spec (`target/smithy/openapi/openapi/DataZoneService.openapi.json`) with `aws.auth.sigv4` (`x-amazon-apigateway-authtype: awsSigv4`) on all 96 API operations (leaving CORS `OPTIONS` preflight unauthenticated), consumed directly by CDK `SpecRestApi`.
-* **Compute Layer**: AWS Lambda (Java 17) handles API Gateway proxy integration events.
+* **Contract Layer (Spec-First / Smithy 2.0 + IAM SigV4)**: `smithy/model/*.smithy` defines all 97 DataZone APIs using AWS standard `restJson1`, `@sigv4(name: "datazone")`, `@cors`, and `@aws.apigateway#integration` traits as the single source of truth. Running `mvn clean package` validates the model during `generate-resources` and generates an API Gateway-ready OpenAPI 3.0 spec (`target/smithy/openapi/openapi/DataZoneService.openapi.json`) with `aws.auth.sigv4` (`x-amazon-apigateway-authtype: awsSigv4`) on all 97 API operations (leaving CORS `OPTIONS` preflight unauthenticated), consumed directly by CDK `SpecRestApi`.
+* **Compute Layer**: Two AWS Lambda (Java 17) entrypoints packaged in the same shaded Fat Jar:
+  * **API Dispatcher (`EnvironmentDispatcher`)**: handles API Gateway proxy integration events for all 97 `/v2` routes.
+  * **Async Control-Plane Worker (`AsyncControlPlaneWorker`)**: consumes `SQSEvent` batches from Amazon SQS (`reportBatchItemFailures: true`) to advance long-running control-plane state machines idempotently and emit domain `Notification` records.
 * **Routing, Request Correlation & Idempotency Layer**:
-  * `EnvironmentDispatcher` + Trie-based `RouteRouter` dispatch all 96 `/v2` routes (supporting both O(1) explicit `SpecRestApi` route templates and `{proxy+}` dynamic path resolution), with unit tests enforcing 1-to-1 route parity and SigV4 OpenAPI security compliance.
+  * `EnvironmentDispatcher` + Trie-based `RouteRouter` dispatch all 97 `/v2` routes (supporting both O(1) explicit `SpecRestApi` route templates and `{proxy+}` dynamic path resolution), with unit tests enforcing 1-to-1 route parity and SigV4 OpenAPI security compliance.
   * **AWS Request Correlation (`x-amzn-RequestId`) & Observability**: Every response (2xx, 204, 4xx, 5xx, and idempotent replays) carries `x-amzn-RequestId` (resolved from Lambda `Context.awsRequestId` → API Gateway `requestContext.requestId` → UUID) alongside `x-amzn-ErrorType` on errors and structured single-line JSON access logs (`requestId`, `httpMethod`, `path`, `caller`, `authSource`, `callerAccountId`, `canonicalRoleArn`, `statusCode`, `idempotentReplay`, `durationMs`).
   * **Protocol-Level `clientToken` Idempotency**: `IdempotencyManager` backed by the `IdempotencyRecord` DynamoDB table (24-hour TTL on `expiresAt`) validates `clientToken` (AWS pattern `[\x21-\x7E]{1,128}`) in JSON bodies and query parameters (e.g., `DeleteDomain?clientToken=...`) on mutating requests (`POST`/`PUT`/`PATCH`/`DELETE`), computes a canonical SHA-256 request fingerprint over query params and body, replays exact cached 2xx responses on retry, returns `409 ConflictException` when a token is reused with different parameters, and never caches 4xx/5xx failures.
 * **IAM SigV4 Caller Identity & Multi-Tenant Authorization Layer (RBAC)**:
@@ -39,7 +42,12 @@ A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simula
 * **Enterprise Packaged Consumption & Fine-Grained Filtering (`DataProduct` & `AssetFilter`)**:
   * Bundle multiple same-project `Asset` revisions into versioned, publishable `DataProduct` packages (`CreateListingChangeSet(DATA_PRODUCT)`, `Search(DATA_PRODUCT)`, `SearchListings`, `GetListing`, and multi-asset `SubscriptionGrant` provisioning).
   * Define column-level (`columnConfiguration`) or row-level (`rowConfiguration`, 12 recursive predicate operators) `AssetFilter`s validated by `AssetFilterValidator` (mutually exclusive union + asset schema column validation, computing `effectiveColumnNames` / `effectiveRowFilter`). `CreateAssetRevision` automatically re-validates attached filters on schema drift (`VALID` ↔ `INVALID` with `errorMessage`), and `AcceptSubscriptionRequest` binds `assetScopes.filterIds` onto both automatic and subsequent manual `SubscriptionGrant`s.
-* **Persistence Layer** (21 DynamoDB tables via AWS SDK v2 Enhanced Client):
+* **Asynchronous Control Plane (SQS + Worker State Machine + Notifications)**:
+  * Controlled via `ASYNC_TASK_QUEUE_URL`: when configured (default in CDK deployments), long-running mutations return non-terminal states immediately and enqueue typed `AsyncTaskMessage` tasks onto SQS (`AsyncTaskPublisher`), while remaining 100% backward-compatible in synchronous mode when unset.
+  * `CreateEnvironment` → `CREATING` → `AsyncControlPlaneWorker` (`PROVISION_ENVIRONMENT`) → `ACTIVE` | `CREATE_FAILED` + `Notification` (`ENVIRONMENT_PROVISIONING`).
+  * `StartDataSourceRun` → `REQUESTED` (`DataSource.status = RUNNING`) → `AsyncControlPlaneWorker` (`EXECUTE_DATA_SOURCE_RUN`) → `RUNNING` → `SUCCESS` | `PARTIALLY_SUCCEEDED` | `FAILED` (imports assets, restores `DataSource.status = READY`) + `Notification` (`DATA_SOURCE_RUN`).
+  * `AcceptSubscriptionRequest` (auto-grants) → `SubscriptionGrant` `PENDING` / `GRANT_PENDING` → `AsyncControlPlaneWorker` (`PROVISION_SUBSCRIPTION_GRANT`) → retries via SQS partial batch failure if target `Environment` is still `CREATING`, then transitions `IN_PROGRESS` → `COMPLETED` (`GRANTED`) | `GRANT_FAILED` + `Notification` (`SUBSCRIPTION_GRANT`).
+* **Persistence Layer** (22 DynamoDB tables via AWS SDK v2 Enhanced Client):
   * **Domain** (`DOMAIN_TABLE_NAME`): PK `id`
   * **DomainUnit** (`DOMAIN_UNIT_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-parent`
   * **UserProfile** (`USER_PROFILE_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-user-key`
@@ -61,6 +69,7 @@ A backend service built on AWS Lambda and Amazon DynamoDB that faithfully simula
   * **Subscription** (`SUBSCRIPTION_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-listing`, `by-owning-project`, `by-approver-project`
   * **SubscriptionGrant** (`SUBSCRIPTION_GRANT_TABLE_NAME`): PK `id`, GSIs `by-domain`, `by-subscription`, `by-target`, `by-environment`
   * **IdempotencyRecord** (`IDEMPOTENCY_TABLE_NAME`): PK `tokenKey`, TTL attribute `expiresAt` (24-hour `clientToken` deduplication & parameter-mismatch detection)
+  * **Notification** (`NOTIFICATION_TABLE_NAME`): PK `id`, GSI `by-domain` (`domainIdentifier`) — domain events & async control-plane task notifications
 
 ## 🚀 Quick Start
 
@@ -146,6 +155,10 @@ mvn clean test      # Run unit tests only
   * `PATCH /v2/domains/{domainIdentifier}/subscription-grants/{identifier}/status/{assetIdentifier}` (`UpdateSubscriptionGrantStatus`, updates per-asset grant status/failure reason and recalculates `overallStatus`, 200)
   * `DELETE /v2/domains/{domainIdentifier}/subscription-grants/{identifier}` (`DeleteSubscriptionGrant`, 200)
 
+### 6. Asynchronous Control Plane & Notifications
+* `GET /v2/domains/{domainIdentifier}/notifications` (`ListNotifications`, `?type=EVENT|TASK&taskStatus=ACTIVE|INACTIVE&subjects=&afterTimestamp=&beforeTimestamp=&maxResults=&nextToken=`, returns notifications sorted newest-first, 200)
+* Background worker (`com.example.handler.AsyncControlPlaneWorker::handleRequest`) processes SQS batches with `SQSBatchResponse` partial batch failure reporting and idempotent state guards.
+
 ---
 
 ## 💻 Developer Guide
@@ -174,4 +187,4 @@ mvn clean test      # Run unit tests only
 ```
 
 * **`DeleteProject` Deletion Guards**: Unless `skipDeletionCheck=true`, blocks deletion when the project owns any `APPROVED` Subscription, `PENDING` SubscriptionRequest, `SubscriptionTarget`, `DataSource`, `Environment`, `EnvironmentProfile`, `DataProduct`, `Asset`, `Glossary`, `AssetType`, or `FormType`.
-* **`DeleteDomain?cascadeDelete=true` Cascade Order**: `SubscriptionGrant → Subscription → SubscriptionRequest → SubscriptionTarget → DataSourceRun → DataSource → DataProduct (all revisions) → AssetFilter → Asset (all revisions) → GlossaryTerm → Glossary → AssetType → FormType → Environment → EnvironmentProfile → ProjectMembership → Project → DomainUnit → UserProfile → Domain`.
+* **`DeleteDomain?cascadeDelete=true` Cascade Order**: `SubscriptionGrant → Subscription → SubscriptionRequest → SubscriptionTarget → DataSourceRun → DataSource → DataProduct (all revisions) → AssetFilter → Asset (all revisions) → GlossaryTerm → Glossary → AssetType → FormType → Environment → EnvironmentProfile → ProjectMembership → Project → DomainUnit → UserProfile → Notification → Domain`.

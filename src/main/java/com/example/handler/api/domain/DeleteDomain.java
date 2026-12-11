@@ -17,6 +17,7 @@ import com.example.model.EnvironmentProfile;
 import com.example.model.FormType;
 import com.example.model.Glossary;
 import com.example.model.GlossaryTerm;
+import com.example.model.Notification;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -57,6 +58,7 @@ public class DeleteDomain implements RouteHandler {
     private final DynamoDbTable<GlossaryTerm> glossaryTermTable;
     private final DynamoDbTable<DataProduct> dataProductTable;
     private final DynamoDbTable<AssetFilter> assetFilterTable;
+    private final DynamoDbTable<Notification> notificationTable;
     private final ObjectMapper mapper;
 
     public DeleteDomain(
@@ -81,6 +83,36 @@ public class DeleteDomain implements RouteHandler {
             DynamoDbTable<DataProduct> dataProductTable,
             DynamoDbTable<AssetFilter> assetFilterTable,
             ObjectMapper mapper) {
+        this(domainTable, projectTable, envProfileTable, environmentTable, assetTable,
+                dataSourceTable, dataSourceRunTable, subscriptionTargetTable, subscriptionRequestTable,
+                subscriptionTable, subscriptionGrantTable, userProfileTable, projectMembershipTable,
+                domainUnitTable, formTypeTable, assetTypeTable, glossaryTable, glossaryTermTable,
+                dataProductTable, assetFilterTable, null, mapper);
+    }
+
+    public DeleteDomain(
+            DynamoDbTable<Domain> domainTable,
+            DynamoDbTable<Project> projectTable,
+            DynamoDbTable<EnvironmentProfile> envProfileTable,
+            DynamoDbTable<Environment> environmentTable,
+            DynamoDbTable<Asset> assetTable,
+            DynamoDbTable<DataSource> dataSourceTable,
+            DynamoDbTable<DataSourceRun> dataSourceRunTable,
+            DynamoDbTable<SubscriptionTarget> subscriptionTargetTable,
+            DynamoDbTable<SubscriptionRequest> subscriptionRequestTable,
+            DynamoDbTable<Subscription> subscriptionTable,
+            DynamoDbTable<SubscriptionGrant> subscriptionGrantTable,
+            DynamoDbTable<UserProfile> userProfileTable,
+            DynamoDbTable<ProjectMembership> projectMembershipTable,
+            DynamoDbTable<DomainUnit> domainUnitTable,
+            DynamoDbTable<FormType> formTypeTable,
+            DynamoDbTable<AssetType> assetTypeTable,
+            DynamoDbTable<Glossary> glossaryTable,
+            DynamoDbTable<GlossaryTerm> glossaryTermTable,
+            DynamoDbTable<DataProduct> dataProductTable,
+            DynamoDbTable<AssetFilter> assetFilterTable,
+            DynamoDbTable<Notification> notificationTable,
+            ObjectMapper mapper) {
         this.domainTable = domainTable;
         this.projectTable = projectTable;
         this.envProfileTable = envProfileTable;
@@ -101,6 +133,7 @@ public class DeleteDomain implements RouteHandler {
         this.glossaryTermTable = glossaryTermTable;
         this.dataProductTable = dataProductTable;
         this.assetFilterTable = assetFilterTable;
+        this.notificationTable = notificationTable;
         this.mapper = mapper;
     }
 
@@ -271,6 +304,13 @@ public class DeleteDomain implements RouteHandler {
                             userProfileTable.deleteItem(Key.builder().partitionValue(profile.getId()).build());
                         }
                     }
+                    if (notificationTable != null) {
+                        for (var page : notificationTable.index(Constants.GSI_BY_DOMAIN).query(allInDomain)) {
+                            for (Notification notification : page.items()) {
+                                notificationTable.deleteItem(Key.builder().partitionValue(notification.getId()).build());
+                            }
+                        }
+                    }
                 } else {
                     QueryEnhancedRequest checkOne = QueryEnhancedRequest.builder()
                             .queryConditional(byDomain)
@@ -343,6 +383,13 @@ public class DeleteDomain implements RouteHandler {
                     for (var page : userProfileTable.index(Constants.GSI_BY_DOMAIN).query(allUsersInDomain)) {
                         for (UserProfile profile : page.items()) {
                             userProfileTable.deleteItem(Key.builder().partitionValue(profile.getId()).build());
+                        }
+                    }
+                    if (notificationTable != null) {
+                        for (var page : notificationTable.index(Constants.GSI_BY_DOMAIN).query(allUsersInDomain)) {
+                            for (Notification notification : page.items()) {
+                                notificationTable.deleteItem(Key.builder().partitionValue(notification.getId()).build());
+                            }
                         }
                     }
                 }

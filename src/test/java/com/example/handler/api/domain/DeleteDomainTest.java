@@ -17,6 +17,7 @@ import com.example.model.EnvironmentProfile;
 import com.example.model.FormType;
 import com.example.model.Glossary;
 import com.example.model.GlossaryTerm;
+import com.example.model.Notification;
 import com.example.model.Project;
 import com.example.model.ProjectMembership;
 import com.example.model.StatusEnums.DomainStatus;
@@ -128,6 +129,10 @@ class DeleteDomainTest {
     private DynamoDbTable<AssetFilter> mockAssetFilterTable;
     @Mock
     private DynamoDbIndex<AssetFilter> mockAssetFilterIndex;
+    @Mock
+    private DynamoDbTable<Notification> mockNotificationTable;
+    @Mock
+    private DynamoDbIndex<Notification> mockNotificationIndex;
 
     private ObjectMapper objectMapper = EnvironmentDispatcher.createDefaultObjectMapper();
     private DeleteDomain handler;
@@ -143,7 +148,7 @@ class DeleteDomainTest {
                 mockSubTargetTable, mockSubRequestTable, mockSubscriptionTable, mockSubGrantTable,
                 mockUserProfileTable, mockProjectMembershipTable, mockDomainUnitTable,
                 mockFormTypeTable, mockAssetTypeTable, mockGlossaryTable, mockGlossaryTermTable,
-                mockDataProductTable, mockAssetFilterTable, objectMapper);
+                mockDataProductTable, mockAssetFilterTable, mockNotificationTable, objectMapper);
     }
 
     @SuppressWarnings("unchecked")
@@ -178,6 +183,8 @@ class DeleteDomainTest {
                 List.of(DomainUnit.builder().id(ROOT_UNIT_ID).domainId(VALID_DOMAIN_ID).name("root").build()));
         stubIndexQuery(mockUserProfileTable, mockUserProfileIndex,
                 List.of(UserProfile.builder().id("u-1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockNotificationTable, mockNotificationIndex,
+                List.of(Notification.builder().id("notif-1").domainIdentifier(VALID_DOMAIN_ID).build()));
 
         APIGatewayProxyResponseEvent response = handler.handle(new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID)));
@@ -186,6 +193,7 @@ class DeleteDomainTest {
         assertTrue(response.getBody().contains("DELETING"));
         verify(mockDomainUnitTable, times(1)).deleteItem(Key.builder().partitionValue(ROOT_UNIT_ID).build());
         verify(mockUserProfileTable, times(1)).deleteItem(Key.builder().partitionValue("u-1").build());
+        verify(mockNotificationTable, times(1)).deleteItem(Key.builder().partitionValue("notif-1").build());
         verify(mockDomainTable, times(1)).deleteItem(any(Key.class));
     }
 
@@ -264,6 +272,8 @@ class DeleteDomainTest {
                 List.of(DomainUnit.builder().id(ROOT_UNIT_ID).domainId(VALID_DOMAIN_ID).build()));
         stubIndexQuery(mockUserProfileTable, mockUserProfileIndex,
                 List.of(UserProfile.builder().id("u1").domainId(VALID_DOMAIN_ID).build()));
+        stubIndexQuery(mockNotificationTable, mockNotificationIndex,
+                List.of(Notification.builder().id("notif-1").domainIdentifier(VALID_DOMAIN_ID).build()));
 
         APIGatewayProxyResponseEvent response = handler.handle(new APIGatewayProxyRequestEvent()
                 .withPathParameters(Map.of("domainIdentifier", VALID_DOMAIN_ID))
@@ -289,6 +299,7 @@ class DeleteDomainTest {
         verify(mockProjectTable, times(1)).deleteItem(any(Key.class));
         verify(mockDomainUnitTable, times(1)).deleteItem(any(Key.class));
         verify(mockUserProfileTable, times(1)).deleteItem(any(Key.class));
+        verify(mockNotificationTable, times(1)).deleteItem(any(Key.class));
         verify(mockDomainTable, times(1)).deleteItem(any(Key.class));
     }
 
